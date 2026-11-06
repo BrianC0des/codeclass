@@ -1,0 +1,14 @@
+services:
+  db:
+    image: mysql:8.4
+    container_name: coderoom-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: coderoom
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - coderoom_mysql_data:/var/lib/mysql
+volumes:
+  coderoom_mysql_data:

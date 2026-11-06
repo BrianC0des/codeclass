@@ -1,0 +1,31 @@
+<?php
+// Central config. DB credentials come from the git-ignored .env file (never hardcode them).
+declare(strict_types=1);
+
+function load_env(string $path): array
+{
+    $vars = [];
+    if (!is_readable($path)) {
+        return $vars;
+    }
+    foreach (file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
+        if ($line[0] === '#' || !str_contains($line, '=')) {
+            continue;
+        }
+        [$k, $v] = explode('=', $line, 2);
+        $vars[trim($k)] = trim($v);
+    }
+    return $vars;
+}
+
+$env = load_env(__DIR__ . '/.env');
+
+return [
+    'db' => [
+        'host' => $env['DB_HOST'] ?? '127.0.0.1',
+        'port' => (int)($env['DB_PORT'] ?? 3306),
+        'name' => $env['DB_NAME'] ?? 'coderoom',
+        'user' => $env['DB_USER'] ?? 'root',
+        'pass' => $env['MYSQL_ROOT_PASSWORD'] ?? '',
+    ],
+];
