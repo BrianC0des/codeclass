@@ -5,36 +5,70 @@ DROP DATABASE IF EXISTS coderoom;
 CREATE DATABASE coderoom CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE coderoom;
 
+CREATE TABLE institutions (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(160) NOT NULL,
+  short_name VARCHAR(40) NOT NULL,
+  domain VARCHAR(120) NOT NULL UNIQUE,
+  plan_tier ENUM('department', 'college', 'institutional') NOT NULL DEFAULT 'institutional',
+  max_students INT NOT NULL DEFAULT 5000,
+  status ENUM('active', 'trial', 'suspended') NOT NULL DEFAULT 'active',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+INSERT INTO institutions (name, short_name, domain, plan_tier, max_students, status) VALUES
+  ('Western Mindanao State University', 'WMSU', 'wmsu.edu.ph', 'institutional', 10000, 'active'),
+  ('Ateneo de Zamboanga University', 'ADZU', 'adzu.edu.ph', 'college', 1500, 'active'),
+  ('Zamboanga Peninsula Polytechnic State University', 'ZPPSU', 'zppsu.edu.ph', 'department', 500, 'trial');
+
 CREATE TABLE users (
-  user_id        INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  first_name     VARCHAR(60)  NOT NULL,
-  middle_name    VARCHAR(60)  NULL,
-  last_name      VARCHAR(60)  NOT NULL,
-  email          VARCHAR(190) NOT NULL,
-  password_hash  VARCHAR(255) NOT NULL,
-  role           ENUM('student','professor') NOT NULL DEFAULT 'student',
-  is_admin       TINYINT(1)   NOT NULL DEFAULT 0,
-  student_number VARCHAR(30)  NULL,
-  year_level     ENUM('1st Year','2nd Year','3rd Year','4th Year') NULL DEFAULT '2nd Year',
-  section        VARCHAR(30)  NULL DEFAULT 'BSCS 2B',
+  user_id               INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  institution_id        INT NOT NULL DEFAULT 1,
+  first_name            VARCHAR(60)  NOT NULL,
+  middle_name           VARCHAR(60)  NULL,
+  last_name             VARCHAR(60)  NOT NULL,
+  email                 VARCHAR(190) NOT NULL,
+  password_hash         VARCHAR(255) NOT NULL,
+  role                  ENUM('student','professor') NOT NULL DEFAULT 'student',
+  is_admin              TINYINT(1)   NOT NULL DEFAULT 0,
+  student_number        VARCHAR(30)  NULL,
+  program               VARCHAR(40)  NULL,
+  year_level            ENUM('1st Year','2nd Year','3rd Year','4th Year') NULL,
+  section               VARCHAR(30)  NULL,
+  is_verified           TINYINT(1)   NOT NULL DEFAULT 0,
+  otp_code              VARCHAR(255) NULL,
+  otp_purpose           ENUM('verify_email','reset_password') NULL,
+  otp_expires_at        DATETIME     NULL,
+  failed_login_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  locked_until          DATETIME     NULL,
   PRIMARY KEY (user_id),
   UNIQUE KEY uq_users_email (email),
+  UNIQUE KEY uq_users_student_number (student_number),
+  KEY idx_users_institution (institution_id),
+  CONSTRAINT fk_users_inst FOREIGN KEY (institution_id) REFERENCES institutions (id) ON DELETE RESTRICT,
   -- only professors may be admins
   CONSTRAINT chk_admin_is_professor CHECK (is_admin = 0 OR role = 'professor')
 ) ENGINE=InnoDB;
 
 CREATE TABLE rooms (
-  room_id     INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  created_by  INT UNSIGNED NOT NULL,
-  name        VARCHAR(120) NOT NULL,
-  join_code   VARCHAR(16)  NOT NULL,
-  school_year VARCHAR(12)  NOT NULL DEFAULT '2026-2027',
-  semester    ENUM('1st Semester','2nd Semester','Summer') NOT NULL DEFAULT '1st Semester',
-  year_level  ENUM('1st Year','2nd Year','3rd Year','4th Year') NOT NULL DEFAULT '2nd Year',
-  section     VARCHAR(30)  NOT NULL DEFAULT 'BSCS 2B',
+  room_id        INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  institution_id INT NOT NULL DEFAULT 1,
+  created_by     INT UNSIGNED NOT NULL,
+  name           VARCHAR(120) NOT NULL,
+  join_code      VARCHAR(16)  NOT NULL,
+  program        VARCHAR(40)  NOT NULL DEFAULT 'ALL',
+  subject_code   VARCHAR(40)  NOT NULL DEFAULT 'CS 101',
+  school_year    VARCHAR(12)  NOT NULL DEFAULT '2026-2027',
+  semester       ENUM('1st Semester','2nd Semester','Summer') NOT NULL DEFAULT '1st Semester',
+  year_level     VARCHAR(40)  NOT NULL DEFAULT 'All Years',
+  section        VARCHAR(80)  NOT NULL DEFAULT 'All Sections',
+  is_archived    TINYINT(1)   NOT NULL DEFAULT 0,
+  delete_reason  TEXT         NULL,
   PRIMARY KEY (room_id),
   UNIQUE KEY uq_rooms_join_code (join_code),
   KEY idx_rooms_created_by (created_by),
+  KEY idx_rooms_institution (institution_id),
+  CONSTRAINT fk_rooms_inst    FOREIGN KEY (institution_id) REFERENCES institutions (id) ON DELETE RESTRICT,
   CONSTRAINT fk_rooms_creator FOREIGN KEY (created_by) REFERENCES users (user_id)
 ) ENGINE=InnoDB;
 
@@ -61,7 +95,12 @@ CREATE TABLE challenges (
   title        VARCHAR(160) NOT NULL,
   description  TEXT         NOT NULL,
   language     ENUM('C++','Python','Java') NOT NULL,
+  difficulty   ENUM('Easy','Medium','Hard') NOT NULL DEFAULT 'Medium',
+  starter_code TEXT         NULL,
   deadline     DATETIME     NOT NULL,
+  rubrics_json   JSON         NULL,
+  target_section VARCHAR(80)  NOT NULL DEFAULT 'ALL',
+  starts_at      DATETIME     NULL,
   PRIMARY KEY (challenge_id),
   KEY idx_challenges_room (room_id),
   CONSTRAINT fk_chal_room FOREIGN KEY (room_id) REFERENCES rooms (room_id) ON DELETE CASCADE
@@ -72,19 +111,21 @@ CREATE TABLE test_cases (
   challenge_id    INT UNSIGNED NOT NULL,
   input           TEXT NOT NULL,
   expected_output TEXT NOT NULL,
+  is_hidden       TINYINT(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (test_case_id),
   KEY idx_tc_challenge (challenge_id),
   CONSTRAINT fk_tc_challenge FOREIGN KEY (challenge_id) REFERENCES challenges (challenge_id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 CREATE TABLE submissions (
-  submission_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  challenge_id  INT UNSIGNED NOT NULL,
-  student_id    INT UNSIGNED NOT NULL,
-  code          LONGTEXT NOT NULL,
-  status        ENUM('in_progress','submitted','graded','reviewed') NOT NULL DEFAULT 'in_progress',
-  final_score   TINYINT UNSIGNED NULL,
-  submitted_at  DATETIME NULL,
+  submission_id      INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  challenge_id       INT UNSIGNED NOT NULL,
+  student_id         INT UNSIGNED NOT NULL,
+  code               LONGTEXT NOT NULL,
+  status             ENUM('in_progress','submitted','graded','reviewed') NOT NULL DEFAULT 'in_progress',
+  final_score        TINYINT UNSIGNED NULL,
+  rubric_scores_json JSON NULL,
+  submitted_at       DATETIME NULL,
   PRIMARY KEY (submission_id),
   UNIQUE KEY uq_one_attempt (challenge_id, student_id),
   KEY idx_sub_student (student_id),
@@ -125,4 +166,36 @@ CREATE TABLE reviews (
   KEY idx_rev_user (reviewed_by),
   CONSTRAINT fk_rev_sub  FOREIGN KEY (submission_id) REFERENCES submissions (submission_id) ON DELETE CASCADE,
   CONSTRAINT fk_rev_user FOREIGN KEY (reviewed_by)   REFERENCES users (user_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE admin_audit_logs (
+  log_id     INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  admin_id   INT UNSIGNED NOT NULL,
+  action     VARCHAR(80) NOT NULL,
+  details    TEXT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (log_id),
+  KEY idx_audit_admin (admin_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE subscriptions (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  institution_id INT NULL,
+  institution_name VARCHAR(160) NOT NULL,
+  domain VARCHAR(120) NOT NULL,
+  plan_tier ENUM('department', 'college', 'institutional') NOT NULL DEFAULT 'college',
+  billing_cycle ENUM('monthly', 'annual') NOT NULL DEFAULT 'annual',
+  seats INT NOT NULL DEFAULT 1500,
+  amount DECIMAL(10,2) NOT NULL DEFAULT 47990.00,
+  currency VARCHAR(10) NOT NULL DEFAULT 'PHP',
+  payment_method ENUM('card', 'ewallet', 'invoice') NOT NULL DEFAULT 'card',
+  payment_provider VARCHAR(50) NOT NULL DEFAULT 'Visa',
+  payment_reference VARCHAR(120) NOT NULL DEFAULT '•••• 4242',
+  status ENUM('paid', 'pending', 'active') NOT NULL DEFAULT 'active',
+  license_key VARCHAR(64) NOT NULL,
+  receipt_no VARCHAR(40) NOT NULL,
+  contact_name VARCHAR(120) NULL,
+  contact_email VARCHAR(190) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_subs_institution (institution_id)
 ) ENGINE=InnoDB;
