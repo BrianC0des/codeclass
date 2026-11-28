@@ -10,6 +10,7 @@ vendor/
 
 # Temporary and build caches
 frontend/dist/
+storage/
 .undodir/
 *.log
 

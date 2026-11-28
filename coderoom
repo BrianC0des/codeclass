@@ -1,0 +1,303 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT_DIR"
+
+REQUIRED_IMAGES=(
+  "mysql:8.4"
+  "gcc:13"
+  "python:3.12-alpine"
+  "eclipse-temurin:21-jdk"
+)
+
+DNSMASQ_PID=""
+NM_UNMANAGED_IFACE=""
+
+cleanup_switch() {
+  if [[ -n "$DNSMASQ_PID" ]]; then
+    echo
+    echo "[..] Stopping switch DHCP server (dnsmasq)..."
+    sudo kill "$DNSMASQ_PID" 2>/dev/null || true
+    DNSMASQ_PID=""
+  fi
+  if [[ -n "$NM_UNMANAGED_IFACE" ]] && command -v nmcli >/dev/null 2>&1; then
+    sudo nmcli device set "$NM_UNMANAGED_IFACE" managed yes 2>/dev/null || true
+    NM_UNMANAGED_IFACE=""
+  fi
+}
+
+usage() {
+  cat <<'EOF'
+CodeRoom CLI — One-Command Offline / LAN Classroom Server
+
+Usage:
+  ./coderoom start [options]             One-command start (auto-initializes DB/env if needed)
+  ./coderoom up [options]                Alias for start
+  ./coderoom setup [--no-pull]           Pre-pull Docker images & initialize without starting server
+  ./coderoom check                       Run offline readiness pre-flight check
+  ./coderoom backup                      Dump MySQL database to storage/backups/
+  ./coderoom status                      Show Docker, MySQL, and /api/health status
+  ./coderoom stop                        Stop MySQL Docker container
+  ./coderoom help                        Show this help message
+
+Options for start / up:
+  --port N                               Port to listen on (default: 8000)
+  --workers N                            Concurrent PHP workers (default: 8)
+  --switch <iface>                       Configure <iface> as 192.168.10.1/24 and run DHCP
+                                         (dnsmasq) for student PCs on an unmanaged switch
+  --switch-ip <ip/cidr>                  Custom server IP for --switch (default: 192.168.10.1/24)
+EOF
+}
+
+ensure_env() {
+  if [[ ! -f ".env" ]]; then
+    cp .env.example .env
+    chmod 600 .env
+    local gen_pass
+    gen_pass="$(php -r 'echo bin2hex(random_bytes(12));')"
+    sed -i "s/^MYSQL_ROOT_PASSWORD=your_mysql_password/MYSQL_ROOT_PASSWORD=${gen_pass}/" .env
+    sed -i 's/^OFFLINE_MODE=.*/OFFLINE_MODE=true/' .env
+    echo "[OK] Created .env with generated MYSQL_ROOT_PASSWORD (OFFLINE_MODE=true)"
+  elif ! grep -qE '^OFFLINE_MODE=' .env; then
+    printf '\nOFFLINE_MODE=true\n' >> .env
+  fi
+}
+
+ensure_frontend() {
+  if [[ ! -f "public/dist/index.html" ]]; then
+    echo "[..] Building frontend bundle..."
+    (cd frontend && npm install && npm run build)
+  fi
+  chmod -R a+rX public/dist
+}
+
+ensure_docker_and_db() {
+  local pull_missing="${1:-false}"
+
+  if ! command -v docker >/dev/null 2>&1; then
+    echo "[FAIL] docker is not installed."
+    exit 1
+  fi
+
+  if ! docker info >/dev/null 2>&1; then
+    if command -v systemctl >/dev/null 2>&1; then
+      echo "[..] Docker daemon is not running — starting docker service..."
+      sudo systemctl start docker
+    fi
+  fi
+
+  if ! docker info >/dev/null 2>&1; then
+    echo "[FAIL] Docker daemon is still not reachable (check permissions or docker service)."
+    exit 1
+  fi
+
+  for img in "${REQUIRED_IMAGES[@]}"; do
+    if ! docker image inspect "$img" >/dev/null 2>&1; then
+      if [[ "$pull_missing" == true ]]; then
+        echo "[..] Pulling missing image $img..."
+        docker pull "$img"
+      else
+        echo "[WARN] Missing Docker image: $img (run './coderoom setup' while online to cache it)"
+      fi
+    fi
+  done
+
+  if ! docker ps --format '{{.Names}}' | grep -q '^coderoom-mysql$'; then
+    echo "[..] Starting MySQL container..."
+    docker compose up -d
+  fi
+
+  local ready=false
+  for _ in $(seq 1 30); do
+    if php -r '
+      require "src/db.php";
+      try { db()->query("SELECT 1"); exit(0); } catch (Throwable) { exit(1); }
+    ' >/dev/null 2>&1; then
+      ready=true
+      break
+    fi
+    sleep 1
+  done
+  if [[ "$ready" != true ]]; then
+    echo "[FAIL] MySQL did not become ready in 30s. Check: docker compose logs db"
+    exit 1
+  fi
+
+  local has_users
+  has_users="$(php -r '
+    require "src/db.php";
+    $r = db()->query("SHOW TABLES LIKE \"users\"")->fetch();
+    echo $r ? "1" : "0";
+  ')"
+  if [[ "$has_users" == "0" ]]; then
+    echo "[..] Importing db/schema.sql..."
+    local db_pass
+    db_pass="$(grep -E '^MYSQL_ROOT_PASSWORD=' .env | cut -d= -f2-)"
+    docker exec -i coderoom-mysql mysql -uroot "-p${db_pass}" coderoom < db/schema.sql
+    echo "[OK] Schema imported"
+  fi
+
+  php scripts/seed_default_admin.php >/dev/null
+}
+
+setup_switch_network() {
+  local iface="$1"
+  local ip_cidr="$2"
+  local port="$3"
+  local ip_only="${ip_cidr%%/*}"
+  local prefix="${ip_only%.*}"
+
+  if ! ip link show "$iface" >/dev/null 2>&1; then
+    echo "[FAIL] Network interface '$iface' not found. Available interfaces:"
+    ip -o link show | awk -F': ' '{print "  " $2}'
+    exit 1
+  fi
+
+  echo "[..] Configuring switch interface $iface as $ip_cidr..."
+  trap cleanup_switch EXIT INT TERM
+
+  if command -v nmcli >/dev/null 2>&1 && nmcli -t -f DEVICE,STATE device status 2>/dev/null | grep -q "^${iface}:"; then
+    if ! nmcli -t -f DEVICE,STATE device status 2>/dev/null | grep -q "^${iface}:unmanaged"; then
+      sudo nmcli device set "$iface" managed no 2>/dev/null && NM_UNMANAGED_IFACE="$iface" || true
+    fi
+  fi
+
+  sudo ip link set "$iface" up
+  sudo ip -4 addr flush dev "$iface"
+  sudo ip addr add "$ip_cidr" brd + dev "$iface"
+
+  if command -v ufw >/dev/null 2>&1 && sudo ufw status 2>/dev/null | grep -q "Status: active"; then
+    sudo ufw allow in on "$iface" >/dev/null 2>&1 || true
+    sudo ufw allow "${port}/tcp" >/dev/null 2>&1 || true
+    sudo ufw allow 67/udp >/dev/null 2>&1 || true
+    echo "[OK] Opened TCP port $port and DHCP on $iface in ufw"
+  elif command -v firewall-cmd >/dev/null 2>&1 && sudo firewall-cmd --state >/dev/null 2>&1; then
+    sudo firewall-cmd --zone=trusted --add-interface="$iface" >/dev/null 2>&1 || true
+    sudo firewall-cmd --add-port="${port}/tcp" >/dev/null 2>&1 || true
+    sudo firewall-cmd --add-service=dhcp >/dev/null 2>&1 || true
+    echo "[OK] Configured firewall rules in firewalld for $iface"
+  fi
+
+  if command -v dnsmasq >/dev/null 2>&1; then
+    echo "[..] Starting DHCP server (dnsmasq) on $iface (${prefix}.50 - ${prefix}.150)..."
+    sudo dnsmasq \
+      --port=0 \
+      --no-daemon \
+      --interface="$iface" \
+      --bind-interfaces \
+      --dhcp-range="${prefix}.50,${prefix}.150,255.255.255.0,12h" \
+      --dhcp-option=3 \
+      --dhcp-option=6 \
+      --pid-file=/tmp/coderoom-dnsmasq.pid \
+      >/tmp/coderoom-dnsmasq.log 2>&1 &
+    DNSMASQ_PID=$!
+    sleep 1
+    if ! kill -0 "$DNSMASQ_PID" 2>/dev/null; then
+      echo "[WARN] dnsmasq failed to start (check /tmp/coderoom-dnsmasq.log). Static IPs will still work."
+      DNSMASQ_PID=""
+    else
+      echo "[OK] Switch DHCP active — student PCs get IPs automatically"
+    fi
+  else
+    echo "[WARN] dnsmasq not installed; student PCs will need static IPs in ${prefix}.x"
+  fi
+}
+
+cmd_setup() {
+  local pull_images=true
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --no-pull) pull_images=false; shift ;;
+      *) echo "Unknown option: $1"; exit 2 ;;
+    esac
+  done
+
+  echo "=== CodeRoom Offline Setup ==="
+  ensure_env
+  ensure_frontend
+  ensure_docker_and_db "$pull_images"
+  echo
+  echo "Setup complete! Start the classroom server anytime with:"
+  echo "  ./coderoom start"
+}
+
+cmd_start() {
+  local port="${PORT:-8000}"
+  local workers="${WORKERS:-8}"
+  local switch_iface=""
+  local switch_ip="192.168.10.1/24"
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --port)      port="$2"; shift 2 ;;
+      --workers)   workers="$2"; shift 2 ;;
+      --switch)    switch_iface="$2"; shift 2 ;;
+      --switch-ip) switch_ip="$2"; shift 2 ;;
+      *) echo "Unknown option: $1"; exit 2 ;;
+    esac
+  done
+
+  ensure_env
+  ensure_frontend
+  ensure_docker_and_db false
+
+  if [[ -n "$switch_iface" ]]; then
+    setup_switch_network "$switch_iface" "$switch_ip" "$port"
+  fi
+
+  PORT="$port" WORKERS="$workers" ./scripts/start_lan_server.sh
+}
+
+cmd_status() {
+  local port="${PORT:-8000}"
+  echo "=== CodeRoom Status ==="
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    docker ps --filter "name=coderoom-mysql" --format "  MySQL Container: {{.Names}} ({{.Status}})"
+  else
+    echo "  Docker: not reachable"
+  fi
+
+  if command -v curl >/dev/null 2>&1; then
+    echo
+    echo "  API Health (http://127.0.0.1:${port}/api/health):"
+    curl -s "http://127.0.0.1:${port}/api/health" || echo "  Server not running on port ${port}"
+    echo
+  fi
+}
+
+cmd_backup() {
+  mkdir -p storage/backups
+  local ts out db_pass
+  ts="$(date +%Y%m%d_%H%M%S)"
+  out="storage/backups/coderoom_${ts}.sql"
+  db_pass="$(grep -E '^MYSQL_ROOT_PASSWORD=' .env | cut -d= -f2-)"
+  echo "[..] Backing up database to ${out}..."
+  docker exec coderoom-mysql mysqldump -uroot "-p${db_pass}" --single-transaction --routines --triggers coderoom > "$out"
+  chmod 600 "$out"
+  echo "[OK] Backup saved: ${out} ($(du -h "$out" | cut -f1))"
+}
+
+cmd_stop() {
+  echo "[..] Stopping MySQL container..."
+  docker compose stop
+}
+
+CMD="${1:-help}"
+shift || true
+
+case "$CMD" in
+  setup)    cmd_setup "$@" ;;
+  start|up) cmd_start "$@" ;;
+  check)    exec ./scripts/check_offline_ready.sh ;;
+  backup)   cmd_backup "$@" ;;
+  status)   cmd_status "$@" ;;
+  stop)     cmd_stop "$@" ;;
+  help|-h|--help) usage ;;
+  *)
+    echo "Unknown command: $CMD"
+    echo
+    usage
+    exit 2
+    ;;
+esac

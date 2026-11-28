@@ -343,19 +343,42 @@ Immediate next step: build the auth API in PHP: `/api/register` (students only),
    - Review screen with test results, activity metrics, score adjustments, and feedback.
    - Student, Professor, and Admin dashboard endpoints.
 
-## 13. Progress update (2026-11-04)
+## 19. Progress update (2026-11-06)
 
-**Step 4 (Editor & Anti-Cheating System) — frontend half done.**
-- New component: `frontend/src/components/CodeEditor.jsx`. Self-contained CodeMirror 6 editor, npm-bundled (no CDN): `codemirror`, `@codemirror/{view,state,language,commands}`, `@codemirror/lang-{cpp,python,java}` added to `frontend/package.json` and installed.
-  - Syntax highlighting for C++/Python/Java via a custom dark `HighlightStyle` matched to the existing `.editor`/`.gutter` dark palette (`#11162a` / `#0d1122` / `#e6e9f5`).
-  - LocalStorage draft autosave at `coderoom_draft_${challengeId}_${studentId}` (debounced 300ms), read on mount as a fallback if present; cleared via exported `clearDraft(challengeId, studentId)` after a successful submit.
-  - Blocks copy/cut/paste/contextmenu inside the editor via `EditorView.domEventHandlers`; each blocked attempt increments a local counter.
-  - Counts `tab_switch` (`visibilitychange`) and `window_blur` (`window.blur`).
-  - Telemetry is throttled: counters flush every 4s (and on `beforeunload`/unmount) as `api.logActivity(submissionId, event_type, count)`.
-- `src/api.js`: `logActivity` now takes `(submission_id, event_type, count = 1)` and posts `{ submission_id, event_type, count }` to `/api/activity-log` — README's API table updated to match (count-based increment, client batches before sending).
-- `screens/Student.jsx`: `ChallengeEditor` now renders `<CodeEditor>` instead of the old plain `<textarea>` + manual gutter/anti-cheat code (that inline implementation was removed). Server-side debounced autosave (`PUT /submissions/:id`, 1200ms) is unchanged and lives in `ChallengeEditor`, independent of the new localStorage draft. `ChallengeEditor` now also reads `user` from props (already passed by `App.jsx`) to build the draft key.
-- Verified `npm run build` succeeds (single ~800KB JS bundle, no CDN references — everything is bundled by Vite into `public/dist`).
+**Frontend UX & Academic Enhancements (Ported from coderoom reference):**
+- **Academic Deadline Picker (`frontend/src/components/DeadlinePicker.jsx`)**:
+  - Integrated custom deadline selector replacing raw `<input type="datetime-local">` in `Professor.jsx`.
+  - Academic presets: *Tomorrow 11:59 PM*, *In 3 days (11:59 PM)*, *Friday 5:00 PM*, *Next Monday 11:59 PM*.
+  - Standard cutoff time shortcuts: *11:59 PM* and *5:00 PM*.
+  - Real-time relative countdown description (e.g., `Fri, Nov 14 at 11:59 PM (in 6 days)`).
+  - Clear deadline action and custom date/time toggle mode.
+- **Zero-Scroll Admin Logs (`frontend/src/screens/Admin.jsx`)**:
+  - Replaced rigid 5-column table (`min-width: 680px`) with responsive 2-column layout:
+    - Column 1: Actor badge, name, target, and activity description.
+    - Column 2: Logged relative timestamp with clean top/right alignment.
+- **Academic Term Context & Navigation (`frontend/src/App.jsx`)**:
+  - Topbar interactive session capsule (`🟢 SY 2026-2027 · 1st Semester`) with inline "Switch" modal trigger and subtle vertical dividing border.
+  - Sidebar persistent institutional anchor beneath the CodeRoom logo brand.
+  - Profile card restored to clean 2-line structure (`Full Name` + `Role`).
+- **Demo Mode Authentication (`frontend/src/screens/Auth.jsx`)**:
+  - One-click sign-in demo accounts for Student (`student1@wmsu.edu.ph`), Professor (`prof@wmsu.edu.ph`), and Admin (`admin@wmsu.edu.ph`).
+- **API & Fonts**:
+  - Added `api.startChallenge` and `api.saveDraft` aliases to `frontend/src/api.js`.
+  - Added `DM Sans` & `Newsreader` font definitions to `frontend/index.html`.
+- **Build Verification**:
+  - Built cleanly with Vite (`npm run build`) targeting `public/dist/`.
 
-**Not done yet (still open for Step 4):**
-- Backend: `POST /api/activity-log` doesn't exist yet (no `public/` router/API code at all — `src/` only has `db.php` and `grader.php`). It needs to accept `{ submission_id, event_type, count }` and do `INSERT ... ON DUPLICATE KEY UPDATE event_count = event_count + :count` against `ACTIVITY_LOGS (submission_id, event_type)` unique key from section 3.
-- No automated test/lint run beyond `vite build` (no test suite exists in `frontend/` yet).
+## 20. Progress update (2026-11-09) — Phase 1: Auth Hardening & Forgot Password
+
+- **1.1 Authentication Hardening (`@wmsu.edu.ph` + 6-Digit OTP + Offline LAN Ready)**:
+  - Added `UNIQUE KEY uq_users_student_number (student_number)` and verification/lockout columns (`is_verified`, `otp_code`, `otp_purpose`, `otp_expires_at`, `failed_login_attempts`, `locked_until`) in `db/schema.sql` and migrated via `scripts/migrate_phase1_auth.php`.
+  - Enforced `@wmsu.edu.ph` institutional email and unique Student ID on `POST /api/register`, dispatching a 6-digit OTP (`src/mailer.php`) and verifying via `POST /api/verify-email` (`src/routes/auth_routes.php`).
+  - Added session fixation protection (`session_regenerate_id(true)`), live DB status verification in `src/auth.php`, and 5-attempt brute-force lockout (`HTTP 429`).
+  - Added 1-click Admin verification override (`POST /api/admin/users/:id/verify`) in `Admin.jsx` (`ManageUsers`) for offline LAN lab sessions, and removed external Google Fonts CDN calls from `frontend/index.html` and `frontend/src/styles.css`.
+- **1.2 Forgot & Reset Password Flow**:
+  - Implemented `POST /api/forgot-password` (verifies `@wmsu.edu.ph` email + matching `student_number` for students, sends 6-digit reset OTP), `POST /api/reset-password`, and `POST /api/change-password`.
+  - Added `VerifyEmail` and 2-step `ForgotPassword` screens in `frontend/src/screens/Auth.jsx` and wired into `frontend/src/App.jsx`.
+- **Compact High-Density UI (`frontend/src/styles.css`)**:
+  - Compacted topbar (`48px`), sidebar (`224px`), main canvas padding (`16px 20px`), cards, tables, and Student IDE height (`calc(100vh - 120px)`).
+
+

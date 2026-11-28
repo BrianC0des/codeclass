@@ -1,0 +1,17 @@
+# Example dnsmasq config for an isolated classroom switch (no router / no internet).
+# 1. Assign a static IP to your server's Ethernet interface (e.g., eth0 or enp3s0):
+#      sudo ip addr add 192.168.10.1/24 dev <ETH_IFACE>
+# 2. Copy/adapt this file to /etc/dnsmasq.d/coderoom-lab.conf (replace <ETH_IFACE>)
+# 3. Start dnsmasq: sudo systemctl start dnsmasq
+#
+# Student PCs plugged into the switch will automatically receive 192.168.10.50-192.168.10.150
+# and can browse to http://192.168.10.1:8000
+
+# Disable DNS listener (port 0) so it never conflicts with systemd-resolved on port 53
+port=0
+interface=<ETH_IFACE>
+bind-interfaces
+dhcp-range=192.168.10.50,192.168.10.150,255.255.255.0,12h
+# No default gateway / no upstream DNS needed in an isolated offline switch
+dhcp-option=3
+dhcp-option=6

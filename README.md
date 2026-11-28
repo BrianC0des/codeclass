@@ -51,11 +51,37 @@ php scripts/seed_default_admin.php
 
 ### 2. Run Backend Server
 
+For local single-user development:
 ```bash
 php -S 127.0.0.1:8000 -t public
 ```
 
-### 3. Frontend Development (Optional)
+### 3. Offline Classroom / LAN Switch Deployment
+
+Use the `./coderoom` CLI for one-command setup and startup:
+
+1. **First-time setup (while online, so Docker images can be pulled):**
+   ```bash
+   ./coderoom setup
+   ```
+   This configures `OFFLINE_MODE=true` in `.env`, pulls `mysql:8.4`, `gcc:13`, `python:3.12-alpine`, and `eclipse-temurin:21-jdk`, starts MySQL, imports `db/schema.sql`, and seeds the default admin.
+
+2. **Verify offline readiness anytime:**
+   ```bash
+   ./coderoom check
+   ```
+
+3. **Start the multi-worker LAN server** (auto-initializes DB/env if needed and binds to `0.0.0.0:8000` with 8 concurrent PHP workers):
+   ```bash
+   ./coderoom start
+   ```
+   - **If you have a router/DHCP or static IPs already set:** just run `./coderoom start`.
+   - **If you are using an unmanaged switch with NO router:** pass your Ethernet interface name (e.g. `enp3s0` or `eth0`) to auto-assign `192.168.10.1/24`, start `dnsmasq` DHCP for students, and start the server in one command:
+     ```bash
+     ./coderoom start --switch <ETH_IFACE>
+     ```
+
+### 4. Frontend Development (Optional)
 
 If modifying frontend source files:
 
