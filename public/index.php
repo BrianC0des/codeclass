@@ -8,13 +8,17 @@ error_reporting(E_ALL);
 set_exception_handler(function (Throwable $e) {
     http_response_code(500);
     header('Content-Type: application/json; charset=utf-8');
-    echo json_encode(['error' => 'Internal server error: ' . $e->getMessage()]);
+    error_log((string)$e);
+    $cfg = is_file(__DIR__ . '/../config.php') ? require __DIR__ . '/../config.php' : [];
+    $isDev = !empty($cfg['offline_mode']);
+    $msg = $isDev ? ('Internal server error: ' . $e->getMessage()) : 'An internal server error occurred.';
+    echo json_encode(['error' => $msg]);
     exit;
 });
 
-// CORS support for development (e.g. Vite dev server on localhost:5173)
+// CORS support for local dev (Vite on localhost:5173) and private LAN origins only
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-if ($origin !== '') {
+if ($origin !== '' && preg_match('#^https?://(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$#i', $origin)) {
     header("Access-Control-Allow-Origin: $origin");
     header('Access-Control-Allow-Credentials: true');
     header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
@@ -22,6 +26,9 @@ if ($origin !== '') {
 }
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+if ($method === 'HEAD') {
+    $method = 'GET';
+}
 if ($method === 'OPTIONS') {
     http_response_code(204);
     exit;
@@ -33,6 +40,31 @@ $path = parse_url($rawUri, PHP_URL_PATH) ?: '/';
 // API Routing
 if (str_starts_with($path, '/api/')) {
     require_once __DIR__ . '/../src/response.php';
+
+    if ($method === 'GET' && $path === '/api/health') {
+        require_once __DIR__ . '/../src/db.php';
+        require_once __DIR__ . '/../src/grader.php';
+        $cfg = require __DIR__ . '/../config.php';
+        $dbOk = false;
+        $dbErr = null;
+        try {
+            db()->query('SELECT 1');
+            $dbOk = true;
+        } catch (Throwable $e) {
+            $dbErr = $e->getMessage();
+        }
+        $distReady = is_file(__DIR__ . '/dist/index.html');
+        $grader = grader_check_environment();
+        $ok = $dbOk && $distReady;
+        json_response([
+            'ok'           => $ok,
+            'offline_mode' => !empty($cfg['offline_mode']),
+            'database'     => ['ok' => $dbOk, 'error' => $dbErr],
+            'frontend'     => ['dist_ready' => $distReady],
+            'grader'       => $grader,
+        ], $ok ? 200 : 503);
+    }
+
     require_once __DIR__ . '/../src/routes/auth_routes.php';
     require_once __DIR__ . '/../src/routes/room_routes.php';
     require_once __DIR__ . '/../src/routes/challenge_routes.php';

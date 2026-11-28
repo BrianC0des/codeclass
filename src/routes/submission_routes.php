@@ -6,6 +6,17 @@ require_once __DIR__ . '/../response.php';
 require_once __DIR__ . '/../auth.php';
 require_once __DIR__ . '/../grader.php';
 
+function decode_challenge_rubrics_sub(?string $json): array
+{
+    if ($json !== null && trim($json) !== '') {
+        $decoded = json_decode($json, true);
+        if (is_array($decoded) && count($decoded) > 0) {
+            return $decoded;
+        }
+    }
+    return DEFAULT_CHALLENGE_RUBRIC;
+}
+
 function handle_submission_routes(string $method, string $path): bool
 {
     $pdo = db();
@@ -71,25 +82,60 @@ function handle_submission_routes(string $method, string $path): bool
         return true;
     }
 
-    // POST /api/submissions/:id/submit (final submit & run auto-grader)
-    if ($method === 'POST' && preg_match('#^/api/submissions/(\d+)/submit$#', $path, $m)) {
+    // POST /api/submissions/:id/submit OR POST /api/challenges/:id/submit (PHASE 3 & 7)
+    $isSubSubmit = ($method === 'POST' && preg_match('#^/api/submissions/(\d+)/submit$#', $path, $mSub));
+    $isChalSubmit = ($method === 'POST' && preg_match('#^/api/challenges/(\d+)/submit$#', $path, $mChal));
+
+    if ($isSubSubmit || $isChalSubmit) {
         $user = require_role('student');
-        $submissionId = (int)$m[1];
         $body = read_json();
         $code = (string)($body['code'] ?? '');
 
-        // Fetch challenge and verify submission belongs to student
-        $stmt = $pdo->prepare('
-            SELECT s.submission_id, s.status, s.challenge_id, c.language, c.deadline
-            FROM submissions s
-            JOIN challenges c ON s.challenge_id = c.challenge_id
-            WHERE s.submission_id = ? AND s.student_id = ?
-            LIMIT 1
-        ');
-        $stmt->execute([$submissionId, $user['user_id']]);
-        $sub = $stmt->fetch();
+        if ($isSubSubmit) {
+            $submissionId = (int)$mSub[1];
+            $stmt = $pdo->prepare('
+                SELECT s.submission_id, s.status, s.challenge_id, c.language, c.deadline, c.rubrics_json
+                FROM submissions s
+                JOIN challenges c ON s.challenge_id = c.challenge_id
+                WHERE s.submission_id = ? AND s.student_id = ?
+                LIMIT 1
+            ');
+            $stmt->execute([$submissionId, $user['user_id']]);
+            $sub = $stmt->fetch();
+        } else {
+            $challengeId = (int)$mChal[1];
+            $stmt = $pdo->prepare('
+                SELECT s.submission_id, s.status, s.challenge_id, c.room_id, c.language, c.deadline, c.rubrics_json
+                FROM challenges c
+                LEFT JOIN submissions s ON c.challenge_id = s.challenge_id AND s.student_id = ?
+                WHERE c.challenge_id = ?
+                LIMIT 1
+            ');
+            $stmt->execute([$user['user_id'], $challengeId]);
+            $sub = $stmt->fetch();
+            if (!$sub) {
+                json_error('Challenge not found', 404);
+            }
 
-        if (!$sub) {
+            // Verify student is enrolled in the room
+            $enr = $pdo->prepare('SELECT enrollment_id FROM enrollments WHERE room_id = ? AND student_id = ? LIMIT 1');
+            $enr->execute([(int)$sub['room_id'], $user['user_id']]);
+            if (!$enr->fetch()) {
+                json_error('You must join this room before submitting solutions', 403);
+            }
+
+            if (empty($sub['submission_id'])) {
+                // Insert in_progress submission if not existing
+                $insSub = $pdo->prepare('INSERT INTO submissions (challenge_id, student_id, code, status) VALUES (?, ?, ?, "in_progress")');
+                $insSub->execute([$challengeId, $user['user_id'], $code]);
+                $sub['submission_id'] = (int)$pdo->lastInsertId();
+                $sub['status'] = 'in_progress';
+                $sub['challenge_id'] = $challengeId;
+            }
+            $submissionId = (int)($sub['submission_id'] ?? 0);
+        }
+
+        if (!$sub || $submissionId <= 0) {
             json_error('Submission not found', 404);
         }
 
@@ -97,9 +143,9 @@ function handle_submission_routes(string $method, string $path): bool
             json_error('This challenge has already been submitted (one attempt allowed)', 400);
         }
 
-        // Fetch all test cases for this challenge
+        // Fetch all test cases (visible + hidden)
         $tcStmt = $pdo->prepare('
-            SELECT test_case_id, input, expected_output
+            SELECT test_case_id, input, expected_output, is_hidden
             FROM test_cases
             WHERE challenge_id = ?
             ORDER BY test_case_id ASC
@@ -107,21 +153,44 @@ function handle_submission_routes(string $method, string $path): bool
         $tcStmt->execute([(int)$sub['challenge_id']]);
         $testCases = $tcStmt->fetchAll();
 
-        // Run Docker Sandbox Grader
+        // Run Docker Sandbox Grader with anti-hardcode static analysis
         $gradeResult = grade_submission($sub['language'], $code, $testCases);
 
-        $finalScore = (int)($gradeResult['final_score'] ?? 0);
+        $passedCount = (int)($gradeResult['passed_count'] ?? 0);
+        $totalCount  = count($testCases);
+        $passRatio   = $totalCount > 0 ? ($passedCount / $totalCount) : 0.0;
+
+        // PHASE 7: Rubrics grading
+        $rubrics = decode_challenge_rubrics_sub($sub['rubrics_json'] ?? null);
+        $rubricScores = [];
+        $calculatedScore = 0;
+
+        foreach ($rubrics as $criterion) {
+            $critId = (string)($criterion['id'] ?? 'criterion');
+            $maxPts = (int)($criterion['max_points'] ?? 25);
+            $isAuto = !empty($criterion['is_auto']);
+
+            if ($isAuto) {
+                $score = (int)round($maxPts * $passRatio);
+                $rubricScores[$critId] = $score;
+                $calculatedScore += $score;
+            } else {
+                $rubricScores[$critId] = 0; // Awaiting professor review
+            }
+        }
+
+        $finalScore = max(0, min(100, $calculatedScore));
         $status = 'graded';
+        $rubricScoresJson = json_encode($rubricScores, JSON_UNESCAPED_SLASHES);
 
         $pdo->beginTransaction();
         try {
-            // Update submission row
             $updateSub = $pdo->prepare('
                 UPDATE submissions
-                SET code = ?, status = ?, final_score = ?, submitted_at = NOW()
+                SET code = ?, status = ?, final_score = ?, rubric_scores_json = ?, submitted_at = NOW()
                 WHERE submission_id = ?
             ');
-            $updateSub->execute([$code, $status, $finalScore, $submissionId]);
+            $updateSub->execute([$code, $status, $finalScore, $rubricScoresJson, $submissionId]);
 
             // Clear any prior test results and insert new
             $delOld = $pdo->prepare('DELETE FROM test_results WHERE submission_id = ?');
@@ -140,11 +209,41 @@ function handle_submission_routes(string $method, string $path): bool
 
             $pdo->commit();
 
+            // Mask hidden test cases in response returned to student
+            $maskedResults = [];
+            $hiddenCount = 1;
+            foreach ($results as $idx => $r) {
+                $tc = $testCases[$idx] ?? null;
+                $isHidden = $tc && (int)($tc['is_hidden'] ?? 0) === 1;
+                if ($isHidden) {
+                    $tcPassed = !empty($r['passed']);
+                    $maskedResults[] = [
+                        'test_index'      => $idx + 1,
+                        'is_hidden'       => 1,
+                        'passed'          => $tcPassed,
+                        'status'          => $tcPassed ? 'passed' : 'wrong_answer',
+                        'label'           => "Hidden Test Case #{$hiddenCount}",
+                        'input'           => '[Hidden Test Case]',
+                        'expected_output' => '[Hidden Test Case]',
+                        'actual_output'   => $tcPassed ? '[Hidden Test Case Passed]' : '[Hidden Test Case Failed]',
+                        'stderr'          => '',
+                        'exit_code'       => $tcPassed ? 0 : 1,
+                    ];
+                    $hiddenCount++;
+                } else {
+                    $r['is_hidden'] = 0;
+                    $r['label'] = 'Sample Test Case';
+                    $maskedResults[] = $r;
+                }
+            }
+            $gradeResult['results'] = $maskedResults;
+
             json_response([
-                'success'     => true,
-                'final_score' => $finalScore,
-                'status'      => $status,
-                'results'     => $gradeResult,
+                'success'       => true,
+                'final_score'   => $finalScore,
+                'status'        => $status,
+                'rubric_scores' => $rubricScores,
+                'results'       => $gradeResult,
             ]);
             return true;
         } catch (Throwable $e) {
@@ -153,7 +252,81 @@ function handle_submission_routes(string $method, string $path): bool
         }
     }
 
-    // GET /api/submissions/:id (detail view with code, test results, activity logs, review)
+    // POST /api/submissions/:id/grade OR POST /api/submissions/:id/review (PHASE 7: Professor rubric evaluation)
+    $isGradeReq = ($method === 'POST' && preg_match('#^/api/submissions/(\d+)/grade$#', $path, $mGrade));
+    $isReviewReq = ($method === 'POST' && preg_match('#^/api/submissions/(\d+)/review$#', $path, $mRev));
+
+    if ($isGradeReq || $isReviewReq) {
+        $user = require_role('professor');
+        $submissionId = (int)($isGradeReq ? $mGrade[1] : $mRev[1]);
+        $body = read_json();
+
+        // Verify professor ownership
+        $stmt = $pdo->prepare('
+            SELECT s.submission_id, s.final_score, s.rubric_scores_json, r.created_by, c.rubrics_json
+            FROM submissions s
+            JOIN challenges c ON s.challenge_id = c.challenge_id
+            JOIN rooms r ON c.room_id = r.room_id
+            WHERE s.submission_id = ?
+            LIMIT 1
+        ');
+        $stmt->execute([$submissionId]);
+        $sub = $stmt->fetch();
+
+        if (!$sub) {
+            json_error('Submission not found', 404);
+        }
+
+        if ((int)$sub['created_by'] !== (int)$user['user_id'] && empty($user['is_admin'])) {
+            json_error('Forbidden. You do not manage this room.', 403);
+        }
+
+        $feedback = trim((string)($body['feedback'] ?? ''));
+        $rubricScores = $body['rubric_scores'] ?? null;
+        $scoreInput = $body['score'] ?? $body['final_score'] ?? null;
+
+        if (is_array($rubricScores)) {
+            $rubricScoresJson = json_encode($rubricScores, JSON_UNESCAPED_SLASHES);
+            $finalScore = $scoreInput !== null ? (int)$scoreInput : array_sum($rubricScores);
+        } else {
+            $rubricScoresJson = $sub['rubric_scores_json'];
+            $finalScore = $scoreInput !== null ? (int)$scoreInput : (int)$sub['final_score'];
+        }
+
+        $finalScore = max(0, min(100, $finalScore));
+
+        $pdo->beginTransaction();
+        try {
+            $upd = $pdo->prepare('
+                UPDATE submissions
+                SET final_score = ?, rubric_scores_json = ?, status = "reviewed"
+                WHERE submission_id = ?
+            ');
+            $upd->execute([$finalScore, $rubricScoresJson, $submissionId]);
+
+            $rev = $pdo->prepare('
+                INSERT INTO reviews (submission_id, reviewed_by, feedback)
+                VALUES (?, ?, ?)
+                ON DUPLICATE KEY UPDATE reviewed_by = VALUES(reviewed_by), feedback = VALUES(feedback)
+            ');
+            $rev->execute([$submissionId, $user['user_id'], $feedback]);
+
+            $pdo->commit();
+            json_response([
+                'success'       => true,
+                'submission_id' => $submissionId,
+                'final_score'   => $finalScore,
+                'rubric_scores' => is_array($rubricScores) ? $rubricScores : json_decode((string)$rubricScoresJson, true),
+                'feedback'      => $feedback,
+            ]);
+            return true;
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            json_error('Failed to save grade/review: ' . $e->getMessage(), 500);
+        }
+    }
+
+    // GET /api/submissions/:id (detail view with code, test results, activity logs, rubrics, review)
     if ($method === 'GET' && preg_match('#^/api/submissions/(\d+)$#', $path, $m)) {
         $user = require_auth();
         $submissionId = (int)$m[1];
@@ -166,9 +339,11 @@ function handle_submission_routes(string $method, string $path): bool
                 s.code,
                 s.status,
                 s.final_score,
+                s.rubric_scores_json,
                 s.submitted_at,
                 c.title AS challenge_title,
                 c.language,
+                c.rubrics_json,
                 r.created_by AS professor_id,
                 CONCAT(u.first_name, " ", u.last_name) AS student_name
             FROM submissions s
@@ -194,10 +369,45 @@ function handle_submission_routes(string $method, string $path): bool
             json_error('Forbidden', 403);
         }
 
-        // Fetch test results
-        $trStmt = $pdo->prepare('SELECT test_case_id, passed FROM test_results WHERE submission_id = ? ORDER BY test_case_id ASC');
+        // Fetch test results + test cases metadata
+        $trStmt = $pdo->prepare('
+            SELECT tr.test_case_id, tr.passed, tc.is_hidden, tc.input, tc.expected_output
+            FROM test_results tr
+            JOIN test_cases tc ON tr.test_case_id = tc.test_case_id
+            WHERE tr.submission_id = ?
+            ORDER BY tr.test_case_id ASC
+        ');
         $trStmt->execute([$submissionId]);
-        $testResults = $trStmt->fetchAll();
+        $rawResults = $trStmt->fetchAll();
+
+        $testResults = [];
+        $hiddenIdx = 1;
+        foreach ($rawResults as $r) {
+            $isHidden = (int)($r['is_hidden'] ?? 0) === 1;
+            if ($isStudentOwner && $isHidden) {
+                $testResults[] = [
+                    'test_case_id'    => (int)$r['test_case_id'],
+                    'passed'          => (bool)$r['passed'],
+                    'is_hidden'       => 1,
+                    'label'           => "Hidden Test Case #{$hiddenIdx}",
+                    'input'           => '[Hidden Test Case]',
+                    'expected_output' => '[Hidden Test Case]',
+                ];
+                $hiddenIdx++;
+            } else {
+                $testResults[] = [
+                    'test_case_id'    => (int)$r['test_case_id'],
+                    'passed'          => (bool)$r['passed'],
+                    'is_hidden'       => $isHidden ? 1 : 0,
+                    'label'           => $isHidden ? "Hidden Test Case #{$hiddenIdx}" : "Sample Test Case",
+                    'input'           => $r['input'],
+                    'expected_output' => $r['expected_output'],
+                ];
+                if ($isHidden) {
+                    $hiddenIdx++;
+                }
+            }
+        }
 
         // Fetch activity logs
         $actStmt = $pdo->prepare('SELECT event_type, event_count FROM activity_logs WHERE submission_id = ? ORDER BY log_id ASC');
@@ -209,8 +419,12 @@ function handle_submission_routes(string $method, string $path): bool
         $revStmt->execute([$submissionId]);
         $review = $revStmt->fetch() ?: null;
 
+        $sub['rubric_scores'] = json_decode((string)($sub['rubric_scores_json'] ?? '{}'), true) ?: [];
+        $rubrics = decode_challenge_rubrics_sub($sub['rubrics_json'] ?? null);
+
         json_response([
             'submission'   => $sub,
+            'rubrics'      => $rubrics,
             'test_results' => $testResults,
             'activity'     => $activity,
             'review'       => $review,
@@ -229,14 +443,18 @@ function handle_submission_routes(string $method, string $path): bool
         $semester   = trim($_GET['semester'] ?? '');
         $yearLevel  = trim($_GET['year_level'] ?? '');
         $section    = trim($_GET['section'] ?? '');
+        $program    = trim($_GET['program'] ?? '');
 
         $query = '
             SELECT 
                 s.submission_id,
                 CONCAT(u.first_name, " ", u.last_name) AS student_name,
+                u.program AS student_program,
                 c.title AS challenge_title,
                 c.language,
                 r.name AS room_name,
+                r.program AS room_program,
+                r.subject_code,
                 r.school_year,
                 r.semester,
                 r.year_level,
@@ -281,6 +499,11 @@ function handle_submission_routes(string $method, string $path): bool
             $query .= ' AND r.section = ?';
             $params[] = $section;
         }
+        if ($program !== '') {
+            $query .= ' AND (r.program = ? OR u.program = ?)';
+            $params[] = $program;
+            $params[] = $program;
+        }
 
         $query .= ' ORDER BY s.submitted_at DESC';
 
@@ -289,62 +512,6 @@ function handle_submission_routes(string $method, string $path): bool
 
         json_response(['submissions' => $stmt->fetchAll()]);
         return true;
-    }
-
-    // POST /api/submissions/:id/review (professor reviews and updates score + feedback)
-    if ($method === 'POST' && preg_match('#^/api/submissions/(\d+)/review$#', $path, $m)) {
-        $user = require_role('professor');
-        $submissionId = (int)$m[1];
-        $body = read_json();
-
-        $finalScore = (int)($body['final_score'] ?? 0);
-        $feedback = trim((string)($body['feedback'] ?? ''));
-
-        if ($finalScore < 0 || $finalScore > 100) {
-            json_error('Score must be between 0 and 100');
-        }
-
-        // Verify professor ownership
-        $stmt = $pdo->prepare('
-            SELECT s.submission_id, r.created_by
-            FROM submissions s
-            JOIN challenges c ON s.challenge_id = c.challenge_id
-            JOIN rooms r ON c.room_id = r.room_id
-            WHERE s.submission_id = ?
-            LIMIT 1
-        ');
-        $stmt->execute([$submissionId]);
-        $sub = $stmt->fetch();
-
-        if (!$sub) {
-            json_error('Submission not found', 404);
-        }
-
-        if ((int)$sub['created_by'] !== (int)$user['user_id'] && empty($user['is_admin'])) {
-            json_error('Forbidden. You do not manage this room.', 403);
-        }
-
-        $pdo->beginTransaction();
-        try {
-            // Update submission status to 'reviewed' and score
-            $upd = $pdo->prepare('UPDATE submissions SET final_score = ?, status = "reviewed" WHERE submission_id = ?');
-            $upd->execute([$finalScore, $submissionId]);
-
-            // Upsert review record
-            $rev = $pdo->prepare('
-                INSERT INTO reviews (submission_id, reviewed_by, feedback)
-                VALUES (?, ?, ?)
-                ON DUPLICATE KEY UPDATE reviewed_by = VALUES(reviewed_by), feedback = VALUES(feedback)
-            ');
-            $rev->execute([$submissionId, $user['user_id'], $feedback]);
-
-            $pdo->commit();
-            json_response(['success' => true]);
-            return true;
-        } catch (Throwable $e) {
-            $pdo->rollBack();
-            json_error('Failed to save review: ' . $e->getMessage(), 500);
-        }
     }
 
     return false;
