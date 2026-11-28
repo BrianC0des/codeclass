@@ -11,6 +11,7 @@ export default defineConfig({
   plugins: [react()],
   base: './',
   server: {
+    host: true,
     port: 5173,
     proxy: {
       '/api': {
@@ -22,5 +23,23 @@ export default defineConfig({
   build: {
     outDir: path.resolve(here, '../public/dist'),
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'vendor-codemirror': [
+            '@codemirror/commands',
+            '@codemirror/lang-cpp',
+            '@codemirror/lang-java',
+            '@codemirror/lang-python',
+            '@codemirror/language',
+            '@codemirror/state',
+            '@codemirror/view',
+            'codemirror',
+          ],
+          'vendor-react': ['react', 'react-dom'],
+          'vendor-ui': ['framer-motion', 'lucide-react'],
+        },
+      },
+    },
   },
 });

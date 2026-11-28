@@ -28,7 +28,7 @@ const editorTheme = EditorView.theme(
     '&': {
       color: '#e6e9f5',
       backgroundColor: '#11162a',
-      height: '420px',
+      height: '100%',
       fontSize: '14px',
     },
     '.cm-content': {
@@ -148,9 +148,9 @@ export default function CodeEditor({
     const startDoc = saved !== null ? saved : initialValue;
     if (startDoc !== initialValue) onChangeRef.current?.(startDoc);
 
-    const blockHandler = (eventType, label) => (event) => {
+    const blockHandler = (eventType) => (event) => {
       event.preventDefault();
-      bump(eventType, label);
+      bump(eventType);
       return true;
     };
 
@@ -164,10 +164,10 @@ export default function CodeEditor({
         EditorView.lineWrapping,
         EditorState.readOnly.of(readOnly),
         EditorView.domEventHandlers({
-          copy: blockHandler('copy_attempt', 'Copy is disabled in the editor.'),
-          cut: blockHandler('cut_attempt', 'Cut is disabled in the editor.'),
-          paste: blockHandler('paste_attempt', 'Paste is disabled in the editor.'),
-          contextmenu: blockHandler('right_click', 'Right-click is disabled in the editor.'),
+          copy: blockHandler('copy_attempt'),
+          cut: blockHandler('cut_attempt'),
+          paste: blockHandler('paste_attempt'),
+          contextmenu: blockHandler('right_click'),
         }),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return;
