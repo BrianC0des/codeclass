@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { Icon } from '../components.jsx';
+import { parseCompilerHints } from '../utils/compilerHints.js';
 
 /**
  * ConsoleTerminal
@@ -50,6 +51,12 @@ export default function ConsoleTerminal({ running, result, onRun, language }) {
   const sampleResults = result?.results?.filter((r) => !r.is_custom) ?? [];
   const passedCount = result?.passed_count ?? 0;
   const totalCount = result?.total_count ?? sampleResults.length;
+
+  const diagnosticText = result?.compile_error || result?.stderr || '';
+  const hints = useMemo(
+    () => parseCompilerHints(diagnosticText, language),
+    [diagnosticText, language],
+  );
 
   // ---- Badge helpers ----
   const exitCode = result?.exit_code;
@@ -145,6 +152,25 @@ export default function ConsoleTerminal({ running, result, onRun, language }) {
                 <span className="console-placeholder running">
                   <span className="console-spinner" /> Executing…
                 </span>
+              )}
+              {hints.length > 0 && (
+                <div className="console-hints-box" role="note" aria-label="Friendly compiler hints">
+                  <div className="console-hints-head">
+                    <Icon name="info" size={13} />
+                    <span>Helpful Hints</span>
+                  </div>
+                  <ul className="console-hints-list">
+                    {hints.map((h, idx) => (
+                      <li key={idx}>
+                        <strong>
+                          {h.title}
+                          {h.line ? ` (Line ${h.line})` : ''}:
+                        </strong>{' '}
+                        <span>{h.tip}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               )}
               {result?.compile_error && (
                 <div className="console-compile-error">

@@ -99,6 +99,7 @@ export function SignIn({ onAuthed, switchToSignUp, switchToForgot, onNeedVerify,
           New student?{' '}
           <button type="button" onClick={switchToSignUp}>Create an account</button>
         </div>
+        {import.meta.env.DEV && (
         <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--line)', textAlign: 'center' }}>
           <p style={{ fontSize: 10, color: 'var(--muted)', margin: '0 0 6px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.08em' }}>
             Quick Demo Sign-In
@@ -130,6 +131,7 @@ export function SignIn({ onAuthed, switchToSignUp, switchToForgot, onNeedVerify,
             </button>
           </div>
         </div>
+        )}
       </div>
     </div>
   );

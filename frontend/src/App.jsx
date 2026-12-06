@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { api } from './api.js';
 import {
@@ -6,13 +6,31 @@ import {
 } from './components.jsx';
 import { SignIn, SignUp, VerifyEmail, ForgotPassword } from './screens/Auth.jsx';
 import { Landing } from './screens/Landing.jsx';
-import {
-  StudentDashboard, StudentRooms, StudentRoomView, ChallengeEditor, ResultView, StudentTodo, StudentArchived,
-} from './screens/Student.jsx';
-import {
-  ProfDashboard, ProfRooms, ProfRoomView, CreateChallenge, SubmissionsList, ReviewScreen, ProfArchived,
-} from './screens/Professor.jsx';
-import { AdminOverview, ManageUsers, AddProfessorScreen, SchoolSubscriptions } from './screens/Admin.jsx';
+
+// Role workspaces are code-split: visitors on Landing / auth never download CodeMirror or the
+// professor / admin dashboards. All lazy components from one barrel share a single chunk.
+const lazyNamed = (loader, name) => lazy(() => loader().then((m) => ({ default: m[name] })));
+const loadStudent = () => import('./screens/Student.jsx');
+const loadProfessor = () => import('./screens/Professor.jsx');
+const loadAdmin = () => import('./screens/Admin.jsx');
+const StudentDashboard = lazyNamed(loadStudent, 'StudentDashboard');
+const StudentRooms = lazyNamed(loadStudent, 'StudentRooms');
+const StudentRoomView = lazyNamed(loadStudent, 'StudentRoomView');
+const ChallengeEditor = lazyNamed(loadStudent, 'ChallengeEditor');
+const ResultView = lazyNamed(loadStudent, 'ResultView');
+const StudentTodo = lazyNamed(loadStudent, 'StudentTodo');
+const StudentArchived = lazyNamed(loadStudent, 'StudentArchived');
+const ProfDashboard = lazyNamed(loadProfessor, 'ProfDashboard');
+const ProfRooms = lazyNamed(loadProfessor, 'ProfRooms');
+const ProfRoomView = lazyNamed(loadProfessor, 'ProfRoomView');
+const CreateChallenge = lazyNamed(loadProfessor, 'CreateChallenge');
+const SubmissionsList = lazyNamed(loadProfessor, 'SubmissionsList');
+const ReviewScreen = lazyNamed(loadProfessor, 'ReviewScreen');
+const ProfArchived = lazyNamed(loadProfessor, 'ProfArchived');
+const AdminOverview = lazyNamed(loadAdmin, 'AdminOverview');
+const ManageUsers = lazyNamed(loadAdmin, 'ManageUsers');
+const AddProfessorScreen = lazyNamed(loadAdmin, 'AddProfessorScreen');
+const SchoolSubscriptions = lazyNamed(loadAdmin, 'SchoolSubscriptions');
 
 // Streamlined navigation: Home replaces the old Dashboard / My rooms split.
 // The enrolled / teaching room quick-jump list is rendered separately in the sidebar.
@@ -515,7 +533,9 @@ function AppInner() {
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.16, ease: 'easeOut' }}
             >
-              {screens[view.name] ?? <div className="empty-state"><h3>Page not found</h3></div>}
+              <Suspense fallback={<Loading text="Loading workspace..." />}>
+                {screens[view.name] ?? <div className="empty-state"><h3>Page not found</h3></div>}
+              </Suspense>
             </motion.div>
           </AnimatePresence>
         </main>

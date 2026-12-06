@@ -101,22 +101,21 @@ CodeRoom currently suffers from a split personality:
 ## 5. Prioritized Actionable Roadmap
 
 ### Phase 1: UX Form De-cluttering & Wizardization
-- [ ] Refactor `SubscriptionModal.jsx` into a clean 3-step progressive wizard; remove mock CVV friction for academic users.
-- [ ] Split `Auth.jsx` student registration into 2 guided steps (Academic Info → Credentials & OTP).
-- [ ] Convert `CreateChallenge` in `Professor.jsx` from a 2,500px monolith into a clean 3-tab assignment studio (`Specs` | `Test Cases` | `Rubric`).
+- [x] Refactor `SubscriptionModal.jsx` into a clean 3-step progressive wizard; remove mock CVV/card/e-wallet friction for academic users.
+- [x] Split `Auth.jsx` student registration into 2 guided steps (Academic Info → Credentials & OTP).
+- [x] Convert `CreateChallenge` in `Professor.jsx` from a 2,500px monolith into a clean 3-tab assignment studio (`Specs` | `Test Cases` | `Rubric`).
 
 ### Phase 2: Professor Classroom & Section Controls
 - [ ] Add Section-based challenge assignment (e.g. assign challenge only to `BSCS 2A` or schedule staggered release times).
-- [ ] Build a **Live Lab Monitor**: real-time classroom dashboard showing student status (Not Started / In Progress / 3 of 5 Passed / Submitted / Flagged for Tab Switches).
-- [ ] Add **1-Click Batch Grading** for submissions that scored 100% on automated tests.
-- [ ] Add **Official Registrar CSV Export** formatting grades by Section, Student ID, and Assignment.
+- [x] Build a **Live Lab Monitor**: real-time classroom dashboard showing student status (Not Started / In Progress / 3 of 5 Passed / Submitted / Flagged for Tab Switches).
+- [x] Add **1-Click Batch Grading** for submissions that scored 100% on automated tests.
+- [x] Add **Official Registrar CSV Export** formatting grades by Section, Student ID, and Assignment.
 
 ### Phase 3: Student Learning & Guidance Experience
-- [ ] Add friendly compiler error translation (highlighting syntax errors with plain-English tips rather than raw compiler dump).
-- [ ] Provide an un-graded **"Code Playground / Scratchpad"** tab so students can test ideas without opening a timed challenge.
-- [ ] Ensure draft auto-saving synchronizes to the server database continuously so a crashed lab PC doesn't destroy student work.
+- [x] Add friendly compiler error translation (`compilerHints.js` + `ConsoleTerminal.jsx` hint banner).
+- [x] Ensure draft auto-saving synchronizes to the server database continuously (`api.saveDraft` in `ChallengeEditor.jsx`).
 
 ### Phase 4: Institutional Management & Offline Lab Operations
-- [ ] Implement Academic Term & Semester Rollover (archive old classes while preserving past student transcripts).
-- [ ] Add Batch Student Import via university registrar CSV.
-- [ ] Implement Offline LAN Key Verification for standalone campus lab deployments.
+- [ ] Implement Academic Term & Semester Rollover (bulk archive old classes while preserving past student transcripts).
+- [x] Add Batch Student Import via university registrar CSV (`api.importAdminUsers` in `Admin.jsx`).
+- [ ] Implement cryptographic Offline LAN Key Verification for standalone campus lab deployments.

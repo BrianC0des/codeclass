@@ -92,7 +92,8 @@ export function Landing({ onOpenAuth, onDemoRole }) {
               </button>
             </div>
 
-            {/* Quick Demo Role Launchers */}
+            {/* Quick Demo Role Launchers (dev builds only) */}
+            {import.meta.env.DEV && (
             <div className="hero-demo-launchers">
               <span className="demo-label">Quick Prototype Launchers:</span>
               <div className="demo-buttons">
@@ -122,6 +123,7 @@ export function Landing({ onOpenAuth, onDemoRole }) {
                 </button>
               </div>
             </div>
+            )}
           </div>
         </div>
       </section>

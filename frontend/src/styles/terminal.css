@@ -1,0 +1,381 @@
+/* ==========================================================================
+   CONSOLE TERMINAL (Interactive Terminal + Sample Tests)
+   ========================================================================== */
+
+/* Editor flex wrapper: fills the remaining height inside code-panel */
+.code-editor-flex {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.code-editor-flex .editor {
+  flex: 1;
+  height: 100% !important;
+}
+
+/* The terminal panel sits below the code editor inside .code-panel */
+.console-terminal {
+  display: flex;
+  flex-direction: column;
+  background: #0d1627;
+  border-top: 2px solid #1f2d47;
+  flex-shrink: 0;
+  min-height: 220px;
+  max-height: 340px;
+}
+
+/* Tab bar */
+.console-tab-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: #0a111f;
+  border-bottom: 1px solid #1f2d47;
+  padding: 0 10px;
+  min-height: 36px;
+  flex-shrink: 0;
+}
+.console-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: #6b7a99;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 12px;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  transition: color .14s, border-color .14s;
+  white-space: nowrap;
+}
+.console-tab-btn:hover { color: #c0cce8; }
+.console-tab-btn.active { color: #818cf8; border-bottom-color: #818cf8; }
+.console-tab-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  margin-left: 2px;
+}
+.console-tab-badge.pass { background: rgba(16,185,129,.22); color: #34d399; }
+.console-tab-badge.partial { background: rgba(245,158,11,.22); color: #fbbf24; }
+.console-tab-badge.fail { background: rgba(239,68,68,.22); color: #f87171; }
+.console-tab-spacer { flex: 1; }
+.console-hardcode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fbbf24;
+  background: rgba(245,158,11,.18);
+  border: 1px solid rgba(245,158,11,.35);
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+/* ---- TAB 1: Interactive Terminal body ---- */
+.console-terminal-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Stdin pane */
+.console-stdin-pane {
+  display: flex;
+  flex-direction: column;
+  width: 36%;
+  min-width: 160px;
+  border-right: 1px solid #1f2d47;
+  background: #0d1627;
+}
+.console-pane-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: #4b5a7a;
+  background: #0a111f;
+  border-bottom: 1px solid #1f2d47;
+  flex-shrink: 0;
+}
+.console-kbd {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 600;
+  color: #3d4f70;
+  background: #111d33;
+  border: 1px solid #263450;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+.console-stdin-textarea {
+  flex: 1;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: #0d1627;
+  color: #c8d6f0;
+  font-family: 'JetBrains Mono', 'Fira Code', ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 10px 12px;
+  tab-size: 4;
+}
+.console-stdin-textarea::placeholder { color: #2e3f60; }
+.console-run-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-top: 1px solid #1f2d47;
+  background: #1a2744;
+  color: #818cf8;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 8px 12px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background .14s;
+}
+.console-run-btn:hover:not(:disabled) { background: #1f3060; }
+.console-run-btn:disabled { opacity: .45; cursor: not-allowed; }
+
+/* Output pane */
+.console-output-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  background: #090f1b;
+}
+.console-exit-badge {
+  margin-left: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 4px;
+  letter-spacing: .04em;
+}
+.console-exit-badge.ok { background: rgba(16,185,129,.18); color: #34d399; }
+.console-exit-badge.err { background: rgba(239,68,68,.18); color: #f87171; }
+
+.console-output-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 14px;
+  scrollbar-width: thin;
+  scrollbar-color: #1f2d47 transparent;
+}
+.console-placeholder {
+  color: #2e3f60;
+  font-size: 12px;
+  font-style: italic;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.console-placeholder.running { color: #818cf8; }
+.console-spinner {
+  width: 11px;
+  height: 11px;
+  border: 2px solid rgba(129,140,248,.35);
+  border-top-color: #818cf8;
+  border-radius: 50%;
+  animation: spin .7s linear infinite;
+  flex-shrink: 0;
+}
+.console-compile-error {
+  background: rgba(239,68,68,.12);
+  border: 1px solid rgba(239,68,68,.3);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+.console-compile-error strong {
+  display: block;
+  color: #f87171;
+  font-size: 11px;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.console-compile-error pre {
+  color: #fca5a5;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 1.55;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.console-hardcode-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  background: rgba(245,158,11,.12);
+  border: 1px solid rgba(245,158,11,.3);
+  border-radius: 6px;
+  padding: 7px 10px;
+  color: #fbbf24;
+  font-size: 11px;
+  margin-bottom: 8px;
+}
+.console-stdout {
+  color: #d0dff8;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.console-stderr {
+  color: #f87171;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ---- TAB 2: Sample Test Cases ---- */
+.console-tests-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.console-tests-empty {
+  padding: 20px;
+  text-align: center;
+  color: #2e3f60;
+  font-size: 12px;
+}
+.console-test-row {
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid #1f2d47;
+}
+.console-test-row.pass { border-color: rgba(16,185,129,.3); }
+.console-test-row.fail { border-color: rgba(239,68,68,.25); }
+.console-test-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  background: #0d1627;
+  font-size: 12px;
+}
+.console-test-row.pass .console-test-header { background: rgba(16,185,129,.08); }
+.console-test-row.fail .console-test-header { background: rgba(239,68,68,.07); }
+.console-test-icon {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.console-test-icon.pass { background: rgba(16,185,129,.2); color: #34d399; }
+.console-test-icon.fail { background: rgba(239,68,68,.2); color: #f87171; }
+.console-test-header strong { color: #c0cce8; font-size: 12px; }
+.console-test-verdict {
+  margin-left: 2px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+.console-test-verdict.pass { background: rgba(16,185,129,.18); color: #34d399; }
+.console-test-verdict.fail { background: rgba(239,68,68,.15); color: #f87171; }
+.console-test-ms {
+  margin-left: auto;
+  font-size: 10px;
+  color: #4b5a7a;
+}
+.console-test-diff {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  background: #1f2d47;
+  border-top: 1px solid #1f2d47;
+}
+.console-diff-block {
+  background: #0a111f;
+  padding: 6px 10px;
+  min-width: 0;
+}
+.console-diff-block.stderr { grid-column: 1 / -1; }
+.console-diff-label {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: #4b5a7a;
+  margin-bottom: 3px;
+}
+.console-diff-block.expected .console-diff-label { color: #34d399; }
+.console-diff-block.actual .console-diff-label { color: #f87171; }
+.console-diff-block pre {
+  margin: 0;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  color: #c0cce8;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.5;
+  max-height: 80px;
+  overflow-y: auto;
+}
+
+/* ---- Adjust code-panel to flex-column to stack editor + console ---- */
+.code-panel {
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+
+
+/* Friendly compiler hints & Student Playground */
+.console-hints-box {
+  background: var(--warning-soft);
+  border: 1px solid #f3d7a4;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  color: #6b3f04;
+  font-size: 13px;
+}
+.console-hints-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 6px;
+  color: var(--warning);
+}
+.console-hints-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
