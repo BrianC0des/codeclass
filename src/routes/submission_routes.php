@@ -35,13 +35,21 @@ function handle_submission_routes(string $method, string $path): bool
             json_error('Invalid submission_id or event_type', 400);
         }
 
-        // Verify the submission belongs to the current user (if student)
+        // Verify the submission is visible to this account before accepting telemetry.
         if ($user['role'] === 'student') {
             $check = $pdo->prepare('SELECT submission_id FROM submissions WHERE submission_id = ? AND student_id = ? LIMIT 1');
             $check->execute([$submissionId, $user['user_id']]);
             if (!$check->fetch()) {
                 json_error('Forbidden', 403);
             }
+        } elseif ($user['role'] === 'professor' && empty($user['is_admin'])) {
+            $check = $pdo->prepare('SELECT s.submission_id FROM submissions s JOIN challenges c ON c.challenge_id = s.challenge_id JOIN rooms r ON r.room_id = c.room_id WHERE s.submission_id = ? AND r.created_by = ? AND r.institution_id = ? LIMIT 1');
+            $check->execute([$submissionId, $user['user_id'], (int)($user['institution_id'] ?? 0)]);
+            if (!$check->fetch()) {
+                json_error('Forbidden', 403);
+            }
+        } elseif ($user['role'] !== 'professor' && empty($user['is_admin'])) {
+            json_error('Forbidden', 403);
         }
 
         $stmt = $pdo->prepare('
@@ -118,8 +126,8 @@ function handle_submission_routes(string $method, string $path): bool
             }
 
             // Verify student is enrolled in the room
-            $enr = $pdo->prepare('SELECT enrollment_id FROM enrollments WHERE room_id = ? AND student_id = ? LIMIT 1');
-            $enr->execute([(int)$sub['room_id'], $user['user_id']]);
+            $enr = $pdo->prepare('SELECT e.enrollment_id FROM enrollments e JOIN rooms r ON r.room_id = e.room_id WHERE e.room_id = ? AND e.student_id = ? AND r.institution_id = ? LIMIT 1');
+            $enr->execute([(int)$sub['room_id'], $user['user_id'], (int)($user['institution_id'] ?? 0)]);
             if (!$enr->fetch()) {
                 json_error('You must join this room before submitting solutions', 403);
             }
@@ -263,7 +271,7 @@ function handle_submission_routes(string $method, string $path): bool
 
         // Verify professor ownership
         $stmt = $pdo->prepare('
-            SELECT s.submission_id, s.final_score, s.rubric_scores_json, r.created_by, c.rubrics_json
+            SELECT s.submission_id, s.final_score, s.rubric_scores_json, r.created_by, r.institution_id, c.rubrics_json
             FROM submissions s
             JOIN challenges c ON s.challenge_id = c.challenge_id
             JOIN rooms r ON c.room_id = r.room_id
@@ -277,7 +285,7 @@ function handle_submission_routes(string $method, string $path): bool
             json_error('Submission not found', 404);
         }
 
-        if ((int)$sub['created_by'] !== (int)$user['user_id'] && empty($user['is_admin'])) {
+        if (empty($user['is_admin']) && ((int)$sub['created_by'] !== (int)$user['user_id'] || (int)$sub['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
             json_error('Forbidden. You do not manage this room.', 403);
         }
 
@@ -345,6 +353,7 @@ function handle_submission_routes(string $method, string $path): bool
                 c.language,
                 c.rubrics_json,
                 r.created_by AS professor_id,
+                r.institution_id,
                 CONCAT(u.first_name, " ", u.last_name) AS student_name
             FROM submissions s
             JOIN challenges c ON s.challenge_id = c.challenge_id
@@ -362,7 +371,7 @@ function handle_submission_routes(string $method, string $path): bool
 
         // Access check
         $isStudentOwner = ($user['role'] === 'student' && (int)$sub['student_id'] === (int)$user['user_id']);
-        $isProfessorOwner = ($user['role'] === 'professor' && (int)$sub['professor_id'] === (int)$user['user_id']);
+        $isProfessorOwner = ($user['role'] === 'professor' && (int)$sub['professor_id'] === (int)$user['user_id'] && (int)$sub['institution_id'] === (int)($user['institution_id'] ?? 0));
         $isAdmin = !empty($user['is_admin']);
 
         if (!$isStudentOwner && !$isProfessorOwner && !$isAdmin) {

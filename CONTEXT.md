@@ -381,4 +381,16 @@ Immediate next step: build the auth API in PHP: `/api/register` (students only),
 - **Compact High-Density UI (`frontend/src/styles.css`)**:
   - Compacted topbar (`48px`), sidebar (`224px`), main canvas padding (`16px 20px`), cards, tables, and Student IDE height (`calc(100vh - 120px)`).
 
+## 21. Security remediation update (2026-12-10) — Batch 2: Tenant & Account Isolation
+
+- Room creation now derives `institution_id` from the authenticated account, not request input. Room metadata updates cannot transfer a room to another institution.
+- Student room discovery, joining, room details, challenge access, challenge submission, and student dashboard aggregates/lists now enforce institution-scoped enrollment/access checks. Professor room lists, room operations, challenge operations, submission review/detail, telemetry, and dashboard aggregates are scoped to the owning institution as well as the professor account.
+- Challenge dry-run and detail endpoints enforce professor room ownership; professor challenge creation also checks the room institution.
+- Live monitor now verifies that the requesting professor owns the room (global admins retain their intended global access).
+- Activity telemetry now verifies that students own the submission or professors manage its room; unrelated authenticated accounts are denied.
+- Student room roster responses no longer expose classmates' email addresses or student numbers.
+- Authentication now fails closed if the database cannot revalidate the account, rather than trusting cached session role/tenant data; missing institution IDs default to `0`, not institution `1`.
+- Verification: Playwright E2E suite 4 passed, 2 intentionally skipped; added negative assertions confirming an un-enrolled student receives 403 for room details, challenge details, and challenge dry-run. The desktop professor/student workflow passed again after the final PHP changes (1 passed). Production Vite build passed; PHP syntax checks passed for `auth.php`, `room_routes.php`, `challenge_routes.php`, `submission_routes.php`, and `dashboard_routes.php`; `git diff --check` passed.
+- Limitation: the QA suite still does not include a dedicated two-institution adversarial E2E test. Academic-term settings and section discovery still use shared global `system_settings` / room queries and need a tenant-scoped design. Tenant isolation therefore remains improved but not fully proven; global administrators intentionally retain cross-institution access.
+
 

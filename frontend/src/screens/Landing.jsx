@@ -1,17 +1,6 @@
-import { useState } from 'react';
-import { Icon, Modal, Field, Alert } from '../components.jsx';
-import { api } from '../api.js';
-import { SubscriptionModal } from '../components/SubscriptionModal.jsx';
+import { Icon } from '../components.jsx';
 
-export function Landing({ onOpenAuth, onDemoRole }) {
-  const [showSubModal, setShowSubModal] = useState(false);
-  const [subModalTier, setSubModalTier] = useState('college');
-
-  const openSubscription = (targetTier = 'college') => {
-    setSubModalTier(targetTier);
-    setShowSubModal(true);
-  };
-
+export function Landing({ onOpenAuth }) {
   return (
     <div className="landing-shell">
       {/* Top Sticky Header */}
@@ -92,38 +81,6 @@ export function Landing({ onOpenAuth, onDemoRole }) {
               </button>
             </div>
 
-            {/* Quick Demo Role Launchers (dev builds only) */}
-            {import.meta.env.DEV && (
-            <div className="hero-demo-launchers">
-              <span className="demo-label">Quick Prototype Launchers:</span>
-              <div className="demo-buttons">
-                <button
-                  type="button"
-                  className="demo-chip demo-student"
-                  onClick={() => onDemoRole('student')}
-                  title="Launch Student Portal"
-                >
-                  <Icon name="code" size={14} /> Student View
-                </button>
-                <button
-                  type="button"
-                  className="demo-chip demo-professor"
-                  onClick={() => onDemoRole('professor')}
-                  title="Launch Professor Workspace"
-                >
-                  <Icon name="book" size={14} /> Professor View
-                </button>
-                <button
-                  type="button"
-                  className="demo-chip demo-admin"
-                  onClick={() => onDemoRole('admin')}
-                  title="Launch Admin Control Center"
-                >
-                  <Icon name="shield" size={14} /> Admin View
-                </button>
-              </div>
-            </div>
-            )}
           </div>
         </div>
       </section>
@@ -210,9 +167,9 @@ export function Landing({ onOpenAuth, onDemoRole }) {
             <button
               type="button"
               className="btn btn-secondary full"
-              onClick={() => openSubscription('department')}
+              onClick={() => onOpenAuth('signin')}
             >
-              Get Started Free
+              Administrator Sign In
             </button>
           </div>
 
@@ -239,9 +196,9 @@ export function Landing({ onOpenAuth, onDemoRole }) {
             <button
               type="button"
               className="btn btn-primary full"
-              onClick={() => openSubscription('college')}
+              onClick={() => onOpenAuth('signin')}
             >
-              Subscribe / Upgrade Plan
+              Sign In to Manage Plans
             </button>
           </div>
 
@@ -267,9 +224,9 @@ export function Landing({ onOpenAuth, onDemoRole }) {
             <button
               type="button"
               className="btn btn-secondary full"
-              onClick={() => openSubscription('institutional')}
+              onClick={() => onOpenAuth('signin')}
             >
-              Subscribe Enterprise
+              Enterprise Admin Sign In
             </button>
           </div>
         </div>
@@ -308,8 +265,8 @@ export function Landing({ onOpenAuth, onDemoRole }) {
           </div>
 
           <div style={{ textAlign: 'center', marginTop: 22 }}>
-            <button type="button" className="btn btn-primary" onClick={() => openSubscription('college')}>
-              Subscribe School Plan
+            <button type="button" className="btn btn-primary" onClick={() => onOpenAuth('signin')}>
+              Sign In to Manage School Plan
             </button>
           </div>
         </div>
@@ -340,13 +297,6 @@ export function Landing({ onOpenAuth, onDemoRole }) {
           </div>
 
           <div className="footer-links-col">
-            <h4>Academic Labs</h4>
-            <span onClick={() => onDemoRole('student')}>Student IDE Portal</span>
-            <span onClick={() => onDemoRole('professor')}>Professor Gradebook</span>
-            <span onClick={() => onDemoRole('admin')}>Campus Administration</span>
-          </div>
-
-          <div className="footer-links-col">
             <h4>Support &amp; Security</h4>
             <span>Lab Hardware Requirements</span>
             <span>Anti-Cheating Policy</span>
@@ -364,12 +314,6 @@ export function Landing({ onOpenAuth, onDemoRole }) {
         </div>
       </footer>
 
-      {showSubModal && (
-        <SubscriptionModal
-          initialTier={subModalTier}
-          onClose={() => setShowSubModal(false)}
-        />
-      )}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { EditorView, basicSetup } from 'codemirror';
 import { EditorState, Compartment } from '@codemirror/state';
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { HighlightStyle, indentUnit, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import { cpp } from '@codemirror/lang-cpp';
 import { python } from '@codemirror/lang-python';
@@ -29,7 +29,6 @@ const editorTheme = EditorView.theme(
       color: '#e6e9f5',
       backgroundColor: '#11162a',
       height: '100%',
-      fontSize: '14px',
     },
     '.cm-content': {
       fontFamily: 'var(--mono)',
@@ -90,10 +89,16 @@ export default function CodeEditor({
   onChange,
   onViolation,
   readOnly = false,
+  fontSize = 14,
+  tabSize = 4,
+  autoSaveDraft = true,
 }) {
   const hostRef = useRef(null);
   const viewRef = useRef(null);
   const languageCompartment = useRef(new Compartment());
+  const preferencesCompartment = useRef(new Compartment());
+  const autoSaveDraftRef = useRef(autoSaveDraft);
+  autoSaveDraftRef.current = autoSaveDraft;
   const draftKey = `coderoom_draft_${challengeId}_${studentId}`;
 
   const draftTimer = useRef(null);
@@ -143,14 +148,15 @@ export default function CodeEditor({
     if (!hostRef.current) return undefined;
 
     const saved = (() => {
+      if (!autoSaveDraftRef.current) return null;
       try { return window.localStorage.getItem(draftKey); } catch { return null; }
     })();
     const startDoc = saved !== null ? saved : initialValue;
     if (startDoc !== initialValue) onChangeRef.current?.(startDoc);
 
-    const blockHandler = (eventType) => (event) => {
+    const blockHandler = (eventType, label) => (event) => {
       event.preventDefault();
-      bump(eventType);
+      bump(eventType, label);
       return true;
     };
 
@@ -159,24 +165,31 @@ export default function CodeEditor({
       extensions: [
         basicSetup,
         languageCompartment.current.of(LANGUAGE_EXTENSION[language]?.() ?? []),
+        preferencesCompartment.current.of([
+          EditorState.tabSize.of([2, 4, 8].includes(Number(tabSize)) ? Number(tabSize) : 4),
+          indentUnit.of(' '.repeat([2, 4, 8].includes(Number(tabSize)) ? Number(tabSize) : 4)),
+          EditorView.theme({ '&': { fontSize: `${[12, 14, 16, 18, 20].includes(Number(fontSize)) ? Number(fontSize) : 14}px` } }),
+        ]),
         editorTheme,
         syntaxHighlighting(highlightStyle),
         EditorView.lineWrapping,
         EditorState.readOnly.of(readOnly),
         EditorView.domEventHandlers({
-          copy: blockHandler('copy_attempt'),
-          cut: blockHandler('cut_attempt'),
-          paste: blockHandler('paste_attempt'),
-          contextmenu: blockHandler('right_click'),
+          copy: blockHandler('copy_attempt', 'Copy is disabled in this assessment.'),
+          cut: blockHandler('cut_attempt', 'Cut is disabled in this assessment.'),
+          paste: blockHandler('paste_attempt', 'Paste is disabled in this assessment.'),
+          contextmenu: blockHandler('right_click', 'The editor context menu is disabled in this assessment.'),
         }),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return;
           const code = update.state.doc.toString();
           onChangeRef.current?.(code);
           clearTimeout(draftTimer.current);
-          draftTimer.current = setTimeout(() => {
-            try { window.localStorage.setItem(draftKey, code); } catch { /* storage unavailable */ }
-          }, 300);
+          if (autoSaveDraftRef.current) {
+            draftTimer.current = setTimeout(() => {
+              try { window.localStorage.setItem(draftKey, code); } catch { /* storage unavailable */ }
+            }, 300);
+          }
         }),
       ],
     });
@@ -202,6 +215,21 @@ export default function CodeEditor({
       effects: languageCompartment.current.reconfigure(LANGUAGE_EXTENSION[language]?.() ?? []),
     });
   }, [language]);
+
+  // Apply font and indentation preferences without recreating the editor or losing history.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const safeTabSize = [2, 4, 8].includes(Number(tabSize)) ? Number(tabSize) : 4;
+    const safeFontSize = [12, 14, 16, 18, 20].includes(Number(fontSize)) ? Number(fontSize) : 14;
+    view.dispatch({
+      effects: preferencesCompartment.current.reconfigure([
+        EditorState.tabSize.of(safeTabSize),
+        indentUnit.of(' '.repeat(safeTabSize)),
+        EditorView.theme({ '&': { fontSize: `${safeFontSize}px` } }),
+      ]),
+    });
+  }, [fontSize, tabSize]);
 
   return (
     <div className="editor" ref={hostRef} role="textbox" aria-label={`${language} code editor`} />

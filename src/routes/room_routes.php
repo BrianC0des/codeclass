@@ -94,9 +94,9 @@ function handle_room_routes(string $method, string $path): bool
                 FROM enrollments e
                 JOIN rooms r ON e.room_id = r.room_id
                 JOIN users u ON r.created_by = u.user_id
-                WHERE e.student_id = ?
+                WHERE e.student_id = ? AND r.institution_id = ?
             ';
-            $params = [$user['user_id']];
+            $params = [$user['user_id'], (int)($user['institution_id'] ?? 0)];
 
             if ($sy !== '')   { $sql .= ' AND r.school_year = ?';   $params[] = $sy; }
             if ($sem !== '')  { $sql .= ' AND r.semester = ?';      $params[] = $sem; }
@@ -129,9 +129,9 @@ function handle_room_routes(string $method, string $path): bool
                 (SELECT COUNT(*) FROM enrollments e WHERE e.room_id = r.room_id) AS student_count,
                 (SELECT COUNT(*) FROM challenges c WHERE c.room_id = r.room_id) AS challenge_count
             FROM rooms r
-            WHERE (r.created_by = ? OR ? = 1)
+            WHERE ((r.created_by = ? AND r.institution_id = ?) OR ? = 1)
         ';
-        $params = [$user['user_id'], empty($user['is_admin']) ? 0 : 1];
+        $params = [$user['user_id'], (int)($user['institution_id'] ?? 0), empty($user['is_admin']) ? 0 : 1];
 
         if ($sy !== '')   { $sql .= ' AND r.school_year = ?';   $params[] = $sy; }
         if ($sem !== '')  { $sql .= ' AND r.semester = ?';      $params[] = $sem; }
@@ -164,7 +164,10 @@ function handle_room_routes(string $method, string $path): bool
         $section     = trim($body['section'] ?? '') ?: 'All Sections';
         $program     = trim($body['program'] ?? '') ?: 'ALL';
         $subjectCode = trim($body['subject_code'] ?? '') ?: 'CS 101';
-        $instId      = max(1, (int)($body['institution_id'] ?? $user['institution_id'] ?? 1));
+        $instId      = (int)($user['institution_id'] ?? 0);
+        if ($instId <= 0) {
+            json_error('Your account is not assigned to an institution.', 403);
+        }
 
         $joinCode = generate_join_code($pdo);
         $stmt = $pdo->prepare('
@@ -204,7 +207,7 @@ function handle_room_routes(string $method, string $path): bool
             json_error('Room not found', 404);
         }
 
-        if ((int)$room['created_by'] !== (int)$user['user_id'] && empty($user['is_admin'])) {
+        if (empty($user['is_admin']) && ((int)$room['created_by'] !== (int)$user['user_id'] || (int)$room['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
             json_error('Forbidden. You do not manage this room.', 403);
         }
 
@@ -215,7 +218,8 @@ function handle_room_routes(string $method, string $path): bool
         $semester    = trim($body['semester'] ?? $room['semester']);
         $yearLevel   = trim($body['year_level'] ?? $room['year_level']);
         $section     = trim($body['section'] ?? $room['section']);
-        $instId      = isset($body['institution_id']) ? max(1, (int)$body['institution_id']) : (int)($room['institution_id'] ?? 1);
+        // Institution ownership is immutable through room metadata updates.
+        $instId      = (int)($room['institution_id'] ?? $user['institution_id'] ?? 0);
 
         $upd = $pdo->prepare('
             UPDATE rooms
@@ -247,14 +251,14 @@ function handle_room_routes(string $method, string $path): bool
         $roomId = (int)$m[1];
         $body = read_json();
 
-        $roomStmt = $pdo->prepare('SELECT room_id, created_by FROM rooms WHERE room_id = ? LIMIT 1');
+        $roomStmt = $pdo->prepare('SELECT room_id, created_by, institution_id FROM rooms WHERE room_id = ? LIMIT 1');
         $roomStmt->execute([$roomId]);
         $room = $roomStmt->fetch();
         if (!$room) {
             json_error('Room not found', 404);
         }
 
-        if ((int)$room['created_by'] !== (int)$user['user_id'] && empty($user['is_admin'])) {
+        if (empty($user['is_admin']) && ((int)$room['created_by'] !== (int)$user['user_id'] || (int)$room['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
             json_error('Forbidden. You do not manage this room.', 403);
         }
 
@@ -342,12 +346,16 @@ function handle_room_routes(string $method, string $path): bool
             json_error('Please enter a join code');
         }
 
-        $stmt = $pdo->prepare('SELECT room_id, name, subject_code, program, school_year, semester, year_level, section FROM rooms WHERE join_code = ? LIMIT 1');
+        $stmt = $pdo->prepare('SELECT room_id, name, subject_code, program, school_year, semester, year_level, section, institution_id FROM rooms WHERE join_code = ? LIMIT 1');
         $stmt->execute([$code]);
         $room = $stmt->fetch();
 
         if (!$room) {
             json_error('Invalid join code. Room not found.', 404);
+        }
+
+        if ((int)($room['institution_id'] ?? 0) !== (int)($user['institution_id'] ?? 0)) {
+            json_error('This room belongs to a different institution.', 403);
         }
 
         $roomId = (int)$room['room_id'];
@@ -394,6 +402,10 @@ function handle_room_routes(string $method, string $path): bool
             json_error('Room not found', 404);
         }
 
+        if ((int)($room['institution_id'] ?? 0) !== (int)($user['institution_id'] ?? 0) && empty($user['is_admin'])) {
+            json_error('Forbidden. This room belongs to another institution.', 403);
+        }
+
         if ($user['role'] === 'student') {
             // Check enrollment
             $enr = $pdo->prepare('SELECT enrollment_id FROM enrollments WHERE room_id = ? AND student_id = ? LIMIT 1');
@@ -411,9 +423,11 @@ function handle_room_routes(string $method, string $path): bool
                     c.deadline,
                     s.submission_id,
                     s.status,
-                    s.final_score
+                    s.final_score,
+                    rv.feedback AS feedback
                 FROM challenges c
                 LEFT JOIN submissions s ON c.challenge_id = s.challenge_id AND s.student_id = ?
+                LEFT JOIN reviews rv ON rv.submission_id = s.submission_id
                 WHERE c.room_id = ?
                 ORDER BY c.deadline ASC
             ');
@@ -421,7 +435,7 @@ function handle_room_routes(string $method, string $path): bool
             $challenges = $chalStmt->fetchAll();
 
             $studStmt = $pdo->prepare('
-                SELECT u.user_id, u.first_name, u.middle_name, u.last_name, u.email, u.student_number, u.program, u.year_level, u.section
+                SELECT u.user_id, u.first_name, u.middle_name, u.last_name, u.program, u.year_level, u.section
                 FROM enrollments e
                 JOIN users u ON e.student_id = u.user_id
                 WHERE e.room_id = ?
@@ -441,7 +455,7 @@ function handle_room_routes(string $method, string $path): bool
         }
 
         // Professor view
-        if ((int)$room['created_by'] !== (int)$user['user_id'] && empty($user['is_admin'])) {
+        if (empty($user['is_admin']) && ((int)$room['created_by'] !== (int)$user['user_id'] || (int)$room['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
             json_error('Forbidden. You do not manage this room.', 403);
         }
 
@@ -485,13 +499,13 @@ function handle_room_routes(string $method, string $path): bool
         $roomId = (int)$m[1];
         $body = read_json();
 
-        $stmt = $pdo->prepare('SELECT room_id, created_by FROM rooms WHERE room_id = ? LIMIT 1');
+        $stmt = $pdo->prepare('SELECT room_id, created_by, institution_id FROM rooms WHERE room_id = ? LIMIT 1');
         $stmt->execute([$roomId]);
         $room = $stmt->fetch();
         if (!$room) {
             json_error('Room not found', 404);
         }
-        if ((int)$room['created_by'] !== (int)$user['user_id'] && empty($user['is_admin'])) {
+        if (empty($user['is_admin']) && ((int)$room['created_by'] !== (int)$user['user_id'] || (int)$room['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
             json_error('Forbidden. You do not manage this room.', 403);
         }
 
@@ -526,13 +540,13 @@ function handle_room_routes(string $method, string $path): bool
         $user = require_role('professor');
         $roomId = (int)$m[1];
 
-        $stmt = $pdo->prepare('SELECT room_id, name, created_by FROM rooms WHERE room_id = ? LIMIT 1');
+        $stmt = $pdo->prepare('SELECT room_id, name, created_by, institution_id FROM rooms WHERE room_id = ? LIMIT 1');
         $stmt->execute([$roomId]);
         $room = $stmt->fetch();
         if (!$room) {
             json_error('Room not found', 404);
         }
-        if ((int)$room['created_by'] !== (int)$user['user_id'] && empty($user['is_admin'])) {
+        if (empty($user['is_admin']) && ((int)$room['created_by'] !== (int)$user['user_id'] || (int)$room['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
             json_error('Forbidden. You do not manage this room.', 403);
         }
 
@@ -569,11 +583,14 @@ function handle_room_routes(string $method, string $path): bool
         $roomId = (int)$m[1];
 
         // Verify room ownership/admin
-        $roomStmt = $pdo->prepare('SELECT room_id, name, join_code, subject_code, section FROM rooms WHERE room_id = ? LIMIT 1');
+        $roomStmt = $pdo->prepare('SELECT room_id, name, join_code, subject_code, section, created_by, institution_id FROM rooms WHERE room_id = ? LIMIT 1');
         $roomStmt->execute([$roomId]);
         $room = $roomStmt->fetch();
         if (!$room) {
             json_error('Room not found', 404);
+        }
+        if (empty($user['is_admin']) && ((int)$room['created_by'] !== (int)$user['user_id'] || (int)$room['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
+            json_error('Forbidden. You do not manage this room.', 403);
         }
 
         // Fetch challenges for this room
@@ -742,13 +759,13 @@ function handle_room_routes(string $method, string $path): bool
         }
 
         // Verify room ownership
-        $roomStmt = $pdo->prepare('SELECT created_by FROM rooms WHERE room_id = ? LIMIT 1');
+        $roomStmt = $pdo->prepare('SELECT created_by, institution_id FROM rooms WHERE room_id = ? LIMIT 1');
         $roomStmt->execute([$roomId]);
         $room = $roomStmt->fetch();
         if (!$room) {
             json_error('Room not found', 404);
         }
-        if ((int)$room['created_by'] !== (int)$user['user_id'] && empty($user['is_admin'])) {
+        if (empty($user['is_admin']) && ((int)$room['created_by'] !== (int)$user['user_id'] || (int)$room['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
             json_error('Forbidden. You do not manage this room.', 403);
         }
 

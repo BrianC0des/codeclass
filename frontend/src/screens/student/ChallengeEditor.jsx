@@ -23,7 +23,7 @@ const LANG_NOTE = {
 
 
 // Screen 7: Challenge Editor (PHASE 3: Run Code Dry-Run + Sample vs Hidden Tests + PHASE 7: Rubric View)
-export function ChallengeEditor({ challengeId, go, user }) {
+export function ChallengeEditor({ challengeId, go, user, editorSettings = {} }) {
   const askConfirm = useConfirm();
   const studentId = user?.user_id;
   const { data, error, loading } = useLoad(() => api.startChallenge(challengeId), [challengeId]);
@@ -53,7 +53,14 @@ export function ChallengeEditor({ challengeId, go, user }) {
     let alive = true;
     const fetchFull = api.getChallenge || api.challenge;
     fetchFull(base.challenge_id || base.id || challengeId)
-      .then((res) => { if (alive) setExtra(res?.challenge || res); })
+      .then((res) => {
+        if (!alive) return;
+        const fullChallenge = res?.challenge || res;
+        setExtra({
+          ...fullChallenge,
+          test_cases: fullChallenge?.test_cases ?? res?.test_cases,
+        });
+      })
       .catch(() => {})
       .finally(() => { if (alive) setFullLoaded(true); });
     return () => { alive = false; };
@@ -255,6 +262,9 @@ export function ChallengeEditor({ challengeId, go, user }) {
                 submissionId={submissionId}
                 onChange={onEdit}
                 onViolation={onViolation}
+                fontSize={editorSettings.editorFontSize ?? 14}
+                tabSize={editorSettings.tabSize ?? 4}
+                autoSaveDraft={editorSettings.autoSaveDraft ?? true}
               />
             )}
           </div>

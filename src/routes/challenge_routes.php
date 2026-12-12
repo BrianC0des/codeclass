@@ -58,8 +58,8 @@ function handle_challenge_routes(string $method, string $path): bool
         }
 
         // Verify room ownership
-        $roomStmt = $pdo->prepare('SELECT room_id FROM rooms WHERE room_id = ? AND created_by = ? LIMIT 1');
-        $roomStmt->execute([$roomId, $user['user_id']]);
+        $roomStmt = $pdo->prepare('SELECT room_id FROM rooms WHERE room_id = ? AND created_by = ? AND institution_id = ? LIMIT 1');
+        $roomStmt->execute([$roomId, $user['user_id'], (int)($user['institution_id'] ?? 0)]);
         if (!$roomStmt->fetch() && empty($user['is_admin'])) {
             json_error('Forbidden. You do not own this room.', 403);
         }
@@ -143,7 +143,7 @@ function handle_challenge_routes(string $method, string $path): bool
         $body = read_json();
 
         $stmt = $pdo->prepare('
-            SELECT c.*, r.created_by
+            SELECT c.*, r.created_by, r.institution_id
             FROM challenges c
             JOIN rooms r ON c.room_id = r.room_id
             WHERE c.challenge_id = ?
@@ -155,7 +155,7 @@ function handle_challenge_routes(string $method, string $path): bool
             json_error('Challenge not found', 404);
         }
 
-        if ((int)$challenge['created_by'] !== (int)$user['user_id'] && empty($user['is_admin'])) {
+        if (empty($user['is_admin']) && ((int)$challenge['created_by'] !== (int)$user['user_id'] || (int)$challenge['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
             json_error('Forbidden. You do not manage this challenge.', 403);
         }
 
@@ -224,6 +224,34 @@ function handle_challenge_routes(string $method, string $path): bool
         }
     }
 
+    // DELETE /api/challenges/:id (professor deletes an owned challenge and its dependent records)
+    if ($method === 'DELETE' && preg_match('#^/api/challenges/(\\d+)$#', $path, $m)) {
+        $user = require_role('professor');
+        $challengeId = (int)$m[1];
+
+        $stmt = $pdo->prepare('
+            SELECT c.challenge_id, c.title, r.created_by, r.institution_id
+            FROM challenges c
+            JOIN rooms r ON r.room_id = c.room_id
+            WHERE c.challenge_id = ?
+            LIMIT 1
+        ');
+        $stmt->execute([$challengeId]);
+        $challenge = $stmt->fetch();
+        if (!$challenge) {
+            json_error('Challenge not found', 404);
+        }
+        if (empty($user['is_admin']) && ((int)$challenge['created_by'] !== (int)$user['user_id'] || (int)$challenge['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
+            json_error('Forbidden. You do not manage this challenge.', 403);
+        }
+
+        // Schema foreign keys cascade test cases, submissions, reviews, and activity records.
+        $delete = $pdo->prepare('DELETE FROM challenges WHERE challenge_id = ?');
+        $delete->execute([$challengeId]);
+        json_response(['success' => true, 'deleted_challenge_id' => $challengeId]);
+        return true;
+    }
+
     // POST /api/challenges/:id/run (PHASE 3 & 7: Live Dry-Run without saving submission)
     if ($method === 'POST' && preg_match('#^/api/challenges/(\d+)/run$#', $path, $m)) {
         $user = require_auth();
@@ -231,8 +259,9 @@ function handle_challenge_routes(string $method, string $path): bool
         $body = read_json();
 
         $stmt = $pdo->prepare('
-            SELECT c.challenge_id, c.room_id, c.title, c.language
+            SELECT c.challenge_id, c.room_id, c.title, c.language, r.created_by, r.institution_id
             FROM challenges c
+            JOIN rooms r ON r.room_id = c.room_id
             WHERE c.challenge_id = ?
             LIMIT 1
         ');
@@ -242,13 +271,15 @@ function handle_challenge_routes(string $method, string $path): bool
             json_error('Challenge not found', 404);
         }
 
-        // Verify enrollment for students
+        // Enforce tenant enrollment for students and room ownership for professors.
         if ($user['role'] === 'student') {
-            $enr = $pdo->prepare('SELECT enrollment_id FROM enrollments WHERE room_id = ? AND student_id = ? LIMIT 1');
-            $enr->execute([(int)$challenge['room_id'], $user['user_id']]);
+            $enr = $pdo->prepare('SELECT e.enrollment_id FROM enrollments e JOIN rooms r ON r.room_id = e.room_id WHERE e.room_id = ? AND e.student_id = ? AND r.institution_id = ? LIMIT 1');
+            $enr->execute([(int)$challenge['room_id'], $user['user_id'], (int)($user['institution_id'] ?? 0)]);
             if (!$enr->fetch()) {
-                json_error('You must join this room to test code', 403);
+                json_error('You must join a room in your institution to test code', 403);
             }
+        } elseif (empty($user['is_admin']) && ((int)$challenge['created_by'] !== (int)$user['user_id'] || (int)$challenge['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
+            json_error('Forbidden. You do not manage this challenge.', 403);
         }
 
         $code = (string)($body['code'] ?? '');
@@ -348,7 +379,7 @@ function handle_challenge_routes(string $method, string $path): bool
         $stmt = $pdo->prepare('
             SELECT c.challenge_id, c.room_id, c.title, c.description, c.language, c.difficulty, c.starter_code, c.deadline, c.rubrics_json,
                    c.target_section, c.starts_at,
-                   r.created_by, r.name AS room_name
+                   r.created_by, r.institution_id, r.name AS room_name
             FROM challenges c
             JOIN rooms r ON c.room_id = r.room_id
             WHERE c.challenge_id = ?
@@ -361,12 +392,16 @@ function handle_challenge_routes(string $method, string $path): bool
             json_error('Challenge not found', 404);
         }
 
+        if ($user['role'] !== 'student' && empty($user['is_admin']) && ((int)$challenge['created_by'] !== (int)$user['user_id'] || (int)$challenge['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
+            json_error('Forbidden. You do not manage this challenge.', 403);
+        }
+
         $challenge['rubrics'] = decode_challenge_rubrics($challenge['rubrics_json']);
 
-        // Student flow: verify enrollment and get/create in_progress submission
+        // Student flow: verify tenant enrollment and get/create in_progress submission
         if ($user['role'] === 'student') {
-            $enr = $pdo->prepare('SELECT enrollment_id FROM enrollments WHERE room_id = ? AND student_id = ? LIMIT 1');
-            $enr->execute([$challenge['room_id'], $user['user_id']]);
+            $enr = $pdo->prepare('SELECT e.enrollment_id FROM enrollments e JOIN rooms r ON r.room_id = e.room_id WHERE e.room_id = ? AND e.student_id = ? AND r.institution_id = ? LIMIT 1');
+            $enr->execute([$challenge['room_id'], $user['user_id'], (int)($user['institution_id'] ?? 0)]);
             if (!$enr->fetch()) {
                 json_error('You must join this room to view its challenges', 403);
             }
@@ -442,7 +477,7 @@ function handle_challenge_routes(string $method, string $path): bool
         }
 
         // Professor flow: return challenge with test cases
-        if ((int)$challenge['created_by'] !== (int)$user['user_id'] && empty($user['is_admin'])) {
+        if (empty($user['is_admin']) && ((int)$challenge['created_by'] !== (int)$user['user_id'] || (int)$challenge['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
             json_error('Forbidden. You do not manage this challenge.', 403);
         }
 

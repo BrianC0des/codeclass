@@ -10,6 +10,11 @@ vendor/
 
 # Temporary and build caches
 frontend/dist/
+frontend/playwright-report/
+frontend/test-results/
+frontend/tests/e2e/.qa-credentials.json
+.demo-credentials.json
+DEMO-ACCOUNTS.md
 storage/
 .undodir/
 *.log

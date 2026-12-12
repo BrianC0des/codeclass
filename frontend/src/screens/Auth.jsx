@@ -99,39 +99,6 @@ export function SignIn({ onAuthed, switchToSignUp, switchToForgot, onNeedVerify,
           New student?{' '}
           <button type="button" onClick={switchToSignUp}>Create an account</button>
         </div>
-        {import.meta.env.DEV && (
-        <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--line)', textAlign: 'center' }}>
-          <p style={{ fontSize: 10, color: 'var(--muted)', margin: '0 0 6px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.08em' }}>
-            Quick Demo Sign-In
-          </p>
-          <div style={{ display: 'flex', gap: 6, justifyContent: 'center' }}>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              style={{ minHeight: 26, padding: '0 9px', fontSize: 11 }}
-              onClick={() => { setEmail('student1@school.edu.ph'); setPassword('password123'); }}
-            >
-              Student
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              style={{ minHeight: 26, padding: '0 9px', fontSize: 11 }}
-              onClick={() => { setEmail('prof@school.edu.ph'); setPassword('prof123'); }}
-            >
-              Professor
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              style={{ minHeight: 26, padding: '0 9px', fontSize: 11 }}
-              onClick={() => { setEmail('admin@school.edu.ph'); setPassword('admin123'); }}
-            >
-              Admin
-            </button>
-          </div>
-        </div>
-        )}
       </div>
     </div>
   );

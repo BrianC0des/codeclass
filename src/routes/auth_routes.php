@@ -527,47 +527,5 @@ function handle_auth_routes(string $method, string $path): bool
         return true;
     }
 
-    // FIX 1: Instant dev role switcher
-    if ($method === 'POST' && $path === '/api/prototype-role') {
-        $body = read_json();
-        $role = strtolower(trim((string)($body['role'] ?? '')));
-        if (!in_array($role, ['student', 'professor', 'admin'], true)) {
-            json_error('Invalid role. Must be student, professor, or admin', 400);
-        }
-
-        $pdo = db();
-        if ($role === 'admin') {
-            $stmt = $pdo->query('
-                SELECT user_id, first_name, middle_name, last_name, email, role, is_admin,
-                       student_number, year_level, section, program, institution_id, is_verified
-                FROM users
-                WHERE role = "admin" OR is_admin = 1
-                ORDER BY user_id ASC
-                LIMIT 1
-            ');
-        } else {
-            $stmt = $pdo->prepare('
-                SELECT user_id, first_name, middle_name, last_name, email, role, is_admin,
-                       student_number, year_level, section, program, institution_id, is_verified
-                FROM users
-                WHERE role = ?
-                ORDER BY user_id ASC
-                LIMIT 1
-            ');
-            $stmt->execute([$role]);
-        }
-
-        $user = $stmt->fetch();
-        if (!$user) {
-            json_error("No prototype user found for role: {$role}", 404);
-        }
-
-        $userData = format_user_session($user);
-        login_user($userData);
-
-        json_response(['user' => $_SESSION['user']]);
-        return true;
-    }
-
     return false;
 }

@@ -71,7 +71,6 @@ export const api = {
   login: (email, password) => post('/login', { email, password }),
   logout: () => post('/logout'),
   me: () => get('/me'),
-  switchPrototypeRole: (role) => post('/prototype-role', { role }),
 
   // Dashboards (shape depends on the session role)
   dashboard: () => get('/dashboard'),
@@ -94,6 +93,7 @@ export const api = {
   },
   room: (id) => get(`/rooms/${id}`),
   createRoom: (payload) => roomsChanged(post('/rooms', typeof payload === 'string' ? { name: payload } : payload)),
+  updateRoom: (roomId, payload) => roomsChanged(put(`/rooms/${roomId}`, payload)),
   joinRoom: (join_code) => roomsChanged(post('/rooms/join', { join_code })),
   importRoomChallenges: (roomId, challenges) => post(`/rooms/${roomId}/challenges/import`, { challenges }),
   archiveRoom: (roomId, isArchived) => roomsChanged(put(`/rooms/${roomId}/archive`, { is_archived: isArchived ? 1 : 0 })),
@@ -104,6 +104,8 @@ export const api = {
 
   // Challenges
   createChallenge: (payload) => post('/challenges', payload),
+  updateChallenge: (challengeId, payload) => put(`/challenges/${challengeId}`, payload),
+  deleteChallenge: (challengeId) => del(`/challenges/${challengeId}`),
   challenge: (id) => get(`/challenges/${id}`),
   getChallenge: (id) => get(`/challenges/${id}`),
   startChallenge: (id) => get(`/challenges/${id}`),
@@ -137,6 +139,7 @@ export const api = {
   // Admin
   adminOverview: () => get('/admin/overview'),
   adminUsers: () => get('/admin/users'),
+  updateUser: (id, payload) => put(`/admin/users/${id}`, payload),
   importAdminUsers: (users) => post('/admin/users/import', { users }),
   addProfessor: (payload) => post('/admin/users', payload),
   verifyUser: (id) => post(`/admin/users/${id}/verify`),

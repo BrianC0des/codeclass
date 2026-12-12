@@ -80,6 +80,8 @@ export function ProfRoomView({ roomId, go }) {
     { text: 'Remember to run your sample tests before submitting challenge solutions. Code must compile without errors.', time: 'Today, 8:30 AM' }
   ]);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [showEditRoom, setShowEditRoom] = useState(false);
+  const [editChallengeTarget, setEditChallengeTarget] = useState(null);
   const [notice, setNotice] = useState('');
 
   // Live monitor state
@@ -177,6 +179,23 @@ export function ProfRoomView({ roomId, go }) {
     }
   };
 
+  const deleteChallenge = async (challenge) => {
+    const ok = await askConfirm({
+      title: 'Delete challenge?',
+      message: `Delete "${challenge.title}"? Its test cases, submissions, grades, and review records will also be removed. This cannot be undone.`,
+      confirmLabel: 'Delete challenge',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    try {
+      await api.deleteChallenge(challenge.challenge_id);
+      setNotice(`Challenge "${challenge.title}" was deleted.`);
+      reload();
+    } catch (err) {
+      setNotice(`Error: ${err.message}`);
+    }
+  };
+
   const deleteThisRoom = async () => {
     const res = await askConfirm({
       title: 'Delete class?',
@@ -225,6 +244,11 @@ export function ProfRoomView({ roomId, go }) {
         <RowMenu
           icon="dots"
           items={[
+            {
+              label: 'Edit Class',
+              icon: 'edit',
+              onClick: () => setShowEditRoom(true),
+            },
             {
               label: roomArchived ? 'Restore Class' : 'Archive Class',
               icon: 'archive',
@@ -335,6 +359,7 @@ export function ProfRoomView({ roomId, go }) {
                     <th>Rubric Points</th>
                     <th>Test Cases</th>
                     <th>Submissions</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -348,6 +373,12 @@ export function ProfRoomView({ roomId, go }) {
                       </td>
                       <td>{c.test_case_count ?? '—'}</td>
                       <td><strong>{c.submission_count ?? 0}</strong></td>
+                      <td>
+                        <RowMenu items={[
+                          { label: 'Edit challenge', onClick: () => setEditChallengeTarget(c.challenge_id) },
+                          { label: 'Delete challenge', danger: true, onClick: () => deleteChallenge(c) },
+                        ]} />
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -621,6 +652,30 @@ export function ProfRoomView({ roomId, go }) {
         </div>
       )}
 
+      {editChallengeTarget && (
+        <EditChallengeModal
+          challengeId={editChallengeTarget}
+          onClose={() => setEditChallengeTarget(null)}
+          onSaved={() => {
+            setEditChallengeTarget(null);
+            setNotice('Challenge details updated.');
+            reload();
+          }}
+        />
+      )}
+
+      {showEditRoom && (
+        <EditRoomModal
+          room={room}
+          onClose={() => setShowEditRoom(false)}
+          onSaved={() => {
+            setShowEditRoom(false);
+            setNotice('Class details updated.');
+            reload();
+          }}
+        />
+      )}
+
       {showImportModal && (
         <ImportChallengesModal
           roomId={room.room_id}
@@ -638,6 +693,177 @@ export function ProfRoomView({ roomId, go }) {
 
 
 // PHASE 2: Import Challenges JSON Modal
+function EditChallengeModal({ challengeId, onClose, onSaved }) {
+  const [values, setValues] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    api.challenge(challengeId).then((result) => {
+      if (!active) return;
+      const challenge = result.challenge || result;
+      const parsed = challenge.deadline ? new Date(String(challenge.deadline).replace(' ', 'T')) : null;
+      const localDeadline = parsed && !Number.isNaN(parsed.getTime())
+        ? new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+        : '';
+      setValues({
+        title: challenge.title || '',
+        description: challenge.description || '',
+        language: challenge.language || 'Python',
+        difficulty: challenge.difficulty || 'Medium',
+        deadline: localDeadline,
+      });
+    }).catch((err) => setError(err.message));
+    return () => { active = false; };
+  }, [challengeId]);
+
+  const set = (key) => (event) => setValues((current) => ({ ...current, [key]: event.target.value }));
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!values?.title.trim() || !values?.description.trim() || !values?.deadline) {
+      setError('Title, description, and deadline are required.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await api.updateChallenge(challengeId, {
+        ...values,
+        title: values.title.trim(),
+        description: values.description.trim(),
+        deadline: values.deadline.replace('T', ' '),
+      });
+      onSaved();
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title="Edit challenge" subtitle="Update challenge instructions and assignment settings. Existing test cases and rubric criteria are preserved." onClose={onClose} wide>
+      {error && <Alert>{error}</Alert>}
+      {!values ? <Loading /> : (
+        <form onSubmit={submit}>
+          <div className="form-grid">
+            <label className="field">
+              <span>Challenge title</span>
+              <input value={values.title} onChange={set('title')} required />
+            </label>
+            <label className="field">
+              <span>Language</span>
+              <select value={values.language} onChange={set('language')}>
+                {['Python', 'C++', 'Java'].map((item) => <option key={item} value={item}>{item}</option>)}
+              </select>
+            </label>
+            <label className="field">
+              <span>Difficulty</span>
+              <select value={values.difficulty} onChange={set('difficulty')}>
+                {['Easy', 'Medium', 'Hard'].map((item) => <option key={item} value={item}>{item}</option>)}
+              </select>
+            </label>
+            <label className="field">
+              <span>Deadline</span>
+              <input type="datetime-local" value={values.deadline} onChange={set('deadline')} required />
+            </label>
+          </div>
+          <label className="field">
+            <span>Problem description</span>
+            <textarea rows={5} value={values.description} onChange={set('description')} required />
+          </label>
+          <div className="form-actions">
+            <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+            <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  );
+}
+
+function EditRoomModal({ room, onClose, onSaved }) {
+  const [values, setValues] = useState({
+    name: room.name || '',
+    subject_code: room.subject_code || '',
+    program: room.program || 'ALL',
+    school_year: room.school_year || '',
+    semester: room.semester || '1st Semester',
+    year_level: room.year_level || 'All Years',
+    section: room.section || 'All Sections',
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const set = (key) => (event) => setValues((current) => ({ ...current, [key]: event.target.value }));
+
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!values.name.trim()) return setError('Class name is required.');
+    setBusy(true);
+    setError('');
+    try {
+      await api.updateRoom(room.room_id, {
+        ...values,
+        name: values.name.trim(),
+        subject_code: values.subject_code.trim(),
+        section: values.section.trim(),
+      });
+      onSaved();
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title="Edit class details" subtitle="Update the classroom information without changing its join code or student enrollments." onClose={onClose} wide>
+      <form onSubmit={submit}>
+        {error && <Alert>{error}</Alert>}
+        <div className="form-grid">
+          <label className="field">
+            <span>Class name</span>
+            <input value={values.name} onChange={set('name')} required />
+          </label>
+          <label className="field">
+            <span>Subject code</span>
+            <input value={values.subject_code} onChange={set('subject_code')} />
+          </label>
+          <label className="field">
+            <span>Program</span>
+            <select value={values.program} onChange={set('program')}>
+              {['ALL', 'BSCS', 'BSIT', 'ACT-AD', 'ACT-NT'].map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span>School year</span>
+            <input value={values.school_year} onChange={set('school_year')} placeholder="2026-2027" />
+          </label>
+          <label className="field">
+            <span>Semester</span>
+            <select value={values.semester} onChange={set('semester')}>
+              {['1st Semester', '2nd Semester', 'Summer'].map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span>Year level</span>
+            <select value={values.year_level} onChange={set('year_level')}>
+              {['All Years', '1st Year', '2nd Year', '3rd Year', '4th Year'].map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span>Section</span>
+            <input value={values.section} onChange={set('section')} placeholder="e.g. BSCS 2A" />
+          </label>
+        </div>
+        <div className="form-actions">
+          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 function ImportChallengesModal({ roomId, onClose, onImported }) {
   const fileRef = useRef(null);
   const [challenges, setChallenges] = useState([]);

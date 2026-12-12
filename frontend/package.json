@@ -6,7 +6,12 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:e2e:prepare": "php tests/e2e/prepare-qa.php",
+    "test:e2e:api": "bash ../scripts/start_qa_api.sh",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
+    "test:e2e:report": "playwright show-report"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",
@@ -23,6 +28,7 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@vitejs/plugin-react": "^4.3.4",
     "vite": "^5.4.11"
   }

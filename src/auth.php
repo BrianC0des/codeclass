@@ -28,7 +28,7 @@ function format_user_session(array $user): array
         'year_level'     => $user['year_level'] ?? null,
         'section'        => $user['section'] ?? null,
         'program'        => $user['program'] ?? 'BSCS',
-        'institution_id' => (int)($user['institution_id'] ?? 1),
+        'institution_id' => (int)($user['institution_id'] ?? 0),
         'is_verified'    => (bool)($user['is_verified'] ?? true),
     ];
 }
@@ -168,7 +168,9 @@ function current_user(): ?array
             }
             $_SESSION['user'] = format_user_session($row);
         } catch (Throwable) {
-            // Fall back to session data if DB check encounters a transient error
+            // Fail closed: never continue using cached role or tenant data when the account cannot be revalidated.
+            $_SESSION = [];
+            return null;
         }
     }
 

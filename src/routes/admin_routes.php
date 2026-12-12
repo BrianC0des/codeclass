@@ -39,7 +39,7 @@ function handle_admin_routes(string $method, string $path): bool
 
     // PHASE 8: POST /api/subscriptions/checkout (interactive checkout for card, e-wallet, and PO)
     if ($method === 'POST' && ($path === '/api/subscriptions/checkout' || $path === '/api/admin/subscriptions/checkout')) {
-        require_auth();
+        $admin = require_admin();
         $body = read_json();
         $name = trim((string)($body['institution_name'] ?? ''));
         $domain = strtolower(trim((string)($body['domain'] ?? '')));
@@ -110,7 +110,7 @@ function handle_admin_routes(string $method, string $path): bool
                 INSERT INTO admin_audit_logs (admin_id, action, details)
                 VALUES (?, "subscription_checkout", ?)
             ')->execute([
-                1,
+                (int)$admin['user_id'],
                 "Provisioned subscription for {$name} (@{$domain}) tier={$planTier} via {$paymentProvider} ({$paymentRef}). Receipt: {$receiptNo}"
             ]);
         } catch (Throwable) {}

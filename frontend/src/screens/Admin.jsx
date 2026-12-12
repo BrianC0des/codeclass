@@ -466,6 +466,7 @@ export function ManageUsers({ user: me, go }) {
   const [notice, setNotice] = useState('');
   const [showImportModal, setShowImportModal] = useState(false);
   const [resetTargetUser, setResetTargetUser] = useState(null);
+  const [editTargetUser, setEditTargetUser] = useState(null);
 
   const rawUsers = list(data, 'users');
   const users = rawUsers.filter((u) => {
@@ -642,6 +643,7 @@ export function ManageUsers({ user: me, go }) {
                             ...(u.is_verified === false || Number(u.is_verified) === 0
                               ? [{ label: 'Verify account (Lab override)', onClick: () => verifyUserNow(u) }]
                               : []),
+                            { label: 'Edit user', onClick: () => setEditTargetUser(u) },
                             { label: 'Reset password', onClick: () => setResetTargetUser(u) },
                             { label: 'Remove user', danger: true, onClick: () => remove(u) },
                           ]} />
@@ -668,6 +670,18 @@ export function ManageUsers({ user: me, go }) {
         />
       )}
 
+      {editTargetUser && (
+        <EditUserModal
+          user={editTargetUser}
+          onClose={() => setEditTargetUser(null)}
+          onSuccess={(msg) => {
+            setEditTargetUser(null);
+            setNotice(msg);
+            reload();
+          }}
+        />
+      )}
+
       {resetTargetUser && (
         <ResetUserPasswordModal
           user={resetTargetUser}
@@ -680,6 +694,103 @@ export function ManageUsers({ user: me, go }) {
         />
       )}
     </>
+  );
+}
+
+
+function EditUserModal({ user, onClose, onSuccess }) {
+  const [values, setValues] = useState({
+    first_name: user.first_name || '',
+    last_name: user.last_name || '',
+    email: user.email || '',
+    role: user.role || 'student',
+    program: user.program || 'BSCS',
+    student_number: user.student_number || '',
+    year_level: user.year_level || '',
+    section: user.section || '',
+    is_verified: Number(user.is_verified) === 1 || user.is_verified === true,
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const set = (key) => (event) => setValues((current) => ({ ...current, [key]: event.target.value }));
+
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!values.first_name.trim() || !values.last_name.trim() || !EMAIL_RE.test(values.email.trim())) {
+      setError('Enter a first name, last name, and valid email address.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await api.updateUser(user.user_id, {
+        ...values,
+        first_name: values.first_name.trim(),
+        last_name: values.last_name.trim(),
+        email: values.email.trim(),
+        student_number: values.student_number.trim(),
+        year_level: values.year_level,
+        section: values.section.trim(),
+      });
+      onSuccess(`${values.first_name.trim()} ${values.last_name.trim()} was updated.`);
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title="Edit user" subtitle={`Update account details for ${fullName(user)}.`} onClose={onClose} wide>
+      <form onSubmit={submit}>
+        <Alert>{error}</Alert>
+        <div className="form-grid">
+          <Field label="First name">
+            <input value={values.first_name} onChange={set('first_name')} required />
+          </Field>
+          <Field label="Last name">
+            <input value={values.last_name} onChange={set('last_name')} required />
+          </Field>
+          <Field label="Email address">
+            <input type="email" value={values.email} onChange={set('email')} required />
+          </Field>
+          <Field label="Role">
+            <select value={values.role} onChange={set('role')} disabled={!!Number(user.is_admin)}>
+              <option value="student">Student</option>
+              <option value="professor">Professor</option>
+            </select>
+          </Field>
+          <Field label="Program">
+            <select value={values.program} onChange={set('program')}>
+              {PROGRAMS.map((program) => <option key={program} value={program}>{program}</option>)}
+            </select>
+          </Field>
+          <Field label="Student number">
+            <input value={values.student_number} onChange={set('student_number')} />
+          </Field>
+          <Field label="Year level">
+            <select value={values.year_level} onChange={set('year_level')}>
+              <option value="">Not applicable</option>
+              {YEAR_LEVELS.map((year) => <option key={year} value={year}>{year}</option>)}
+            </select>
+          </Field>
+          <Field label="Section">
+            <input value={values.section} onChange={set('section')} placeholder="e.g. BSCS 2A" />
+          </Field>
+        </div>
+        <label className="check-row" style={{ marginTop: 12 }}>
+          <input
+            type="checkbox"
+            checked={values.is_verified}
+            onChange={(event) => setValues((current) => ({ ...current, is_verified: event.target.checked }))}
+          />
+          Mark account as verified
+        </label>
+        <div className="form-actions">
+          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 

@@ -115,7 +115,6 @@ function AppInner() {
   const [view, setView] = useState({ name: '', params: {} });
   const [termData, setTermData] = useState(null);
   const [editingTerm, setEditingTerm] = useState(false);
-  const [prototypeRole, setPrototypeRole] = useState(null);
   const [sidebarRooms, setSidebarRooms] = useState([]);
   const [roomsCollapsed, setRoomsCollapsed] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -124,6 +123,12 @@ function AppInner() {
   const [avatarColor, setAvatarColor] = useState(() => {
     try { return window.localStorage.getItem('coderoom.avatarColor') || ''; } catch { return ''; }
   });
+  const [editorSettings, setEditorSettings] = useState(loadSettings);
+
+  const updateEditorSettings = (next) => {
+    setEditorSettings(next);
+    try { window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
+  };
 
   const toggleSidebar = () => {
     setSidebarCollapsed((prev) => {
@@ -193,7 +198,6 @@ function AppInner() {
         const u = res.user || res;
         setUser(u);
         const userRole = u.is_admin ? 'admin' : u.role === 'professor' ? 'professor' : 'student';
-        setPrototypeRole(userRole);
         go(homeFor(userRole));
         reloadTerm();
         reloadRooms();
@@ -204,7 +208,6 @@ function AppInner() {
   const onAuthed = (u) => {
     setUser(u);
     const userRole = u.is_admin ? 'admin' : u.role === 'professor' ? 'professor' : 'student';
-    setPrototypeRole(userRole);
     go(homeFor(userRole));
     reloadTerm();
     reloadRooms();
@@ -226,21 +229,6 @@ function AppInner() {
     if (ok) logout();
   };
 
-  // FIX 1: handleRoleChange is async and switches session role on backend
-  const handleRoleChange = async (nextRole) => {
-    try {
-      const res = await api.switchPrototypeRole(nextRole);
-      if (res?.user) {
-        setUser(res.user);
-      }
-    } catch (err) {
-      console.warn('Prototype role switch server response:', err);
-    }
-    setPrototypeRole(nextRole);
-    go(homeFor(nextRole));
-    reloadRooms();
-  };
-
   if (user === undefined) return <Loading text="Starting CodeRoom…" />;
 
   // PHASE 4: Full-bleed Landing Page with Auth Modal Overlay
@@ -258,16 +246,6 @@ function AppInner() {
           onOpenAuth={(targetView = 'signin') => {
             setAuthView(targetView);
             setAuthModalOpen(true);
-          }}
-          onDemoRole={async (role) => {
-            try {
-              const res = await api.switchPrototypeRole(role);
-              if (res?.user) {
-                onAuthed(res.user);
-              }
-            } catch (err) {
-              console.warn('Demo launcher switch error:', err);
-            }
           }}
         />
 
@@ -332,7 +310,7 @@ function AppInner() {
     );
   }
 
-  const activeRole = prototypeRole || (user.is_admin ? 'admin' : user.role === 'professor' ? 'professor' : 'student');
+  const activeRole = user.is_admin ? 'admin' : user.role === 'professor' ? 'professor' : 'student';
   const roleLabel = activeRole === 'admin' ? 'Administrator' : activeRole === 'professor' ? 'Professor · Admin' : 'Student';
   const displayRoleLabel = activeRole === 'admin' ? 'Admin' : activeRole === 'professor' ? 'Professor' : 'Student';
   const canEditTerm = activeRole === 'admin' || activeRole === 'professor';
@@ -347,7 +325,7 @@ function AppInner() {
   const roomColors = ['#10b981', '#3b82f6', '#6366f1', '#8b5cf6', '#ec4899', '#f59e0b'];
 
   const p = view.params;
-  const props = { user, go, openChallenge: handleOpenChallenge };
+  const props = { user, go, openChallenge: handleOpenChallenge, editorSettings };
   const screens = {
     'student-dashboard': <StudentDashboard {...props} />,
     'student-rooms': <StudentRooms {...props} />,
@@ -374,6 +352,8 @@ function AppInner() {
         avatarColor={avatarColor}
         onAvatarColor={changeAvatarColor}
         onProfileSaved={(patch) => setUser((u) => ({ ...u, ...patch }))}
+        settings={editorSettings}
+        onSettingsChange={updateEditorSettings}
       />
     ),
   };
@@ -470,15 +450,6 @@ function AppInner() {
             </button>
           ))}
         </nav>
-
-        <div className="role-switch">
-          <label>Prototype view</label>
-          <select value={activeRole} onChange={(e) => handleRoleChange(e.target.value)}>
-            <option value="student">Student portal</option>
-            <option value="professor">Professor portal</option>
-            <option value="admin">Admin panel</option>
-          </select>
-        </div>
 
         <div className="sidebar-user">
           <span className="avatar" style={avatarColor ? { background: avatarColor } : undefined}>{initials}</span>
@@ -592,8 +563,7 @@ function Toggle({ checked, onChange, label, hint }) {
   );
 }
 
-function SettingsScreen({ user, role, displayRoleLabel, avatarColor, onAvatarColor, onProfileSaved }) {
-  const [settings, setSettings] = useState(loadSettings);
+function SettingsScreen({ user, role, displayRoleLabel, avatarColor, onAvatarColor, onProfileSaved, settings, onSettingsChange }) {
   const [first, setFirst] = useState(user.first_name || '');
   const [last, setLast] = useState(user.last_name || '');
   const [notice, setNotice] = useState({ kind: '', text: '' });
@@ -610,8 +580,7 @@ function SettingsScreen({ user, role, displayRoleLabel, avatarColor, onAvatarCol
 
   const update = (key, value) => {
     const next = { ...settings, [key]: value };
-    setSettings(next);
-    try { window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
+    onSettingsChange(next);
     if (hasServerSettings) Promise.resolve(api.updateSettings({ settings: next })).catch(() => {});
   };
 

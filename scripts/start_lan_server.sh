@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-PORT="${PORT:-8000}"
+PORT="${PORT:-8080}"
 WORKERS="${WORKERS:-8}"
 
 if [[ ! -f "public/dist/index.html" ]]; then

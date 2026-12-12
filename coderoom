@@ -42,7 +42,7 @@ Usage:
   ./coderoom help                        Show this help message
 
 Options for start / up:
-  --port N                               Port to listen on (default: 8000)
+  --port N                               Port to listen on (default: 8080)
   --workers N                            Concurrent PHP workers (default: 8)
   --switch <iface>                       Configure <iface> as 192.168.10.1/24 and run DHCP
                                          (dnsmasq) for student PCs on an unmanaged switch
@@ -139,6 +139,7 @@ ensure_docker_and_db() {
   fi
 
   php scripts/seed_default_admin.php >/dev/null
+  php scripts/seed_demo_accounts.php >/dev/null
 }
 
 setup_switch_network() {
@@ -223,7 +224,7 @@ cmd_setup() {
 }
 
 cmd_start() {
-  local port="${PORT:-8000}"
+  local port="${PORT:-8080}"
   local workers="${WORKERS:-8}"
   local switch_iface=""
   local switch_ip="192.168.10.1/24"
@@ -250,7 +251,7 @@ cmd_start() {
 }
 
 cmd_status() {
-  local port="${PORT:-8000}"
+  local port="${PORT:-8080}"
   echo "=== CodeRoom Status ==="
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     docker ps --filter "name=coderoom-mysql" --format "  MySQL Container: {{.Names}} ({{.Status}})"
