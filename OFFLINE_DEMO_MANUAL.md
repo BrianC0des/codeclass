@@ -27,9 +27,7 @@ Run once while you still have internet so all required Docker images (`mysql:8.4
 php scripts/seed_demo_accounts.php
 ```
 
-Demo credentials created by `seed_demo_accounts.php`:
-- **Admin:** `admin@wmsu.edu.ph` / `admin123`
-- **Professor:** `prof@wmsu.edu.ph` / `prof123`
+This creates `admin@`, `prof@` and `student1@` to `student3@wmsu.edu.ph` with random passwords, saved in `.demo-credentials.json` on this computer (never committed).
 
 Verify offline readiness anytime:
 
@@ -75,7 +73,7 @@ Students open the LAN IP URL printed in the terminal (e.g. `http://<SERVER_LAN_I
 
 ## 5. Live Demo Flow
 
-1. **Professor (`prof@wmsu.edu.ph` / `prof123`):**
+1. **Professor (`prof@wmsu.edu.ph`):**
    - Create a room and copy the **Join Code**.
    - Create a challenge (Python, C++, or Java) with sample and hidden test cases.
 2. **Student (Mac / Windows laptop):**

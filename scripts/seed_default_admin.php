@@ -21,7 +21,7 @@ if ($admin) {
 
 // Seed default admin
 $email = 'admin@wmsu.edu.ph';
-$password = 'admin123';
+$password = bin2hex(random_bytes(8)); // shown once below; change it in Settings
 $hash = password_hash($password, PASSWORD_DEFAULT);
 
 $insert = $pdo->prepare('

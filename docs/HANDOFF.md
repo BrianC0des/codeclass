@@ -31,5 +31,5 @@ Database backups from before and after the change are in `storage/backups/` (not
 ## Good to know
 
 - `public/dist/` is committed, so run `npm run build` in `frontend/` after changing the interface.
-- Terminal runs use a background PHP process each (`src/terminal_worker.php`); their files are under `storage/`.
+- Terminal runs use a background PHP process each (`src/terminal_worker.php`); their files are in a private folder under the system temp directory.
 - `scripts/.tmp_demo_login_smoke.php` was already there, untracked, and was left alone.

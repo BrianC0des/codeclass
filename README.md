@@ -44,7 +44,7 @@ Import the database schema:
 mysql -h 127.0.0.1 -u root -p coderoom < db/schema.sql
 ```
 
-*(Optional)* Seed an admin account:
+*(Optional)* Seed an admin account. Its random password is shown once:
 ```bash
 php scripts/seed_default_admin.php
 ```

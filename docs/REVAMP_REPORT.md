@@ -15,6 +15,7 @@ A student could not join a professor's class even with the same email domain. So
 - Importing a CSV gave every account the password `password123`, and reset existing ones. New accounts now get a random password, downloaded once.
 - CSV exports could carry spreadsheet formulas typed by students.
 - The live monitor ignored paste and cut attempts.
+- `seed_default_admin.php` created an admin with the password `admin123`. It is now random.
 
 ## What is new
 
@@ -48,6 +49,7 @@ A student could not join a professor's class even with the same email domain. So
 
 ## Still open
 
+- **Two accounts in your database use an easy default password** (user 8, a professor, and user 9, a student). They look like sample accounts. Change the passwords or delete them before class.
 - The school year and semester are shared by all schools.
 - `scripts/seed_sample_data.php` still uses `password123`. Do not run it on a real server.
 - `/api/subscriptions/checkout` still exists on the server but nothing uses it.
