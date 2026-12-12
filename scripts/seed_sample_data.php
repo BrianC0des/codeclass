@@ -17,6 +17,12 @@ if ($instCount === 0) {
     $insInst->execute(['Zamboanga Peninsula Polytechnic State University', 'ZPPSU', 'zppsu.edu.ph', 'department', 500, 'trial']);
     echo "✓ Seeded default institutions\n";
 }
+$wmsuId = (int)$pdo->query("SELECT id FROM institutions WHERE domain = 'wmsu.edu.ph'")->fetchColumn();
+if ($wmsuId <= 0) {
+    fwrite(STDERR, "No institution is registered for wmsu.edu.ph.\n");
+    exit(1);
+}
+
 
 // 1. System Settings
 $settings = [
@@ -44,7 +50,7 @@ $users = [
         'program'        => 'BSCS',
         'year_level'     => null,
         'section'        => null,
-        'institution_id' => 1,
+        'institution_id' => $wmsuId,
     ],
     [
         'first_name'     => 'Alan',
@@ -58,7 +64,7 @@ $users = [
         'program'        => 'BSCS',
         'year_level'     => null,
         'section'        => null,
-        'institution_id' => 1,
+        'institution_id' => $wmsuId,
     ],
     [
         'first_name'     => 'John',
@@ -72,7 +78,7 @@ $users = [
         'program'        => 'BSCS',
         'year_level'     => '2nd Year',
         'section'        => 'BSCS 2B',
-        'institution_id' => 1,
+        'institution_id' => $wmsuId,
     ],
     [
         'first_name'     => 'Jane',
@@ -86,7 +92,7 @@ $users = [
         'program'        => 'BSIT',
         'year_level'     => '2nd Year',
         'section'        => 'BSIT 2A',
-        'institution_id' => 1,
+        'institution_id' => $wmsuId,
     ],
     [
         'first_name'     => 'Carlos',
@@ -100,7 +106,7 @@ $users = [
         'program'        => 'ACT-AD',
         'year_level'     => '2nd Year',
         'section'        => 'ACT-AD 2A',
-        'institution_id' => 1,
+        'institution_id' => $wmsuId,
     ],
 ];
 

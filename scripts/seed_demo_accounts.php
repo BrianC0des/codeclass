@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../src/db.php';
+require_once __DIR__ . '/../src/institutions.php';
 
 umask(0077);
 
@@ -54,9 +55,9 @@ if ($credentials === null) {
 chmod($credentialPath, 0600);
 
 $pdo = db();
-$institution = $pdo->query('SELECT id FROM institutions WHERE id = 1')->fetchColumn();
-if (!$institution) {
-    throw new RuntimeException('Default WMSU institution (id 1) is missing.');
+$institution = resolve_institution_id($pdo, 'demo@wmsu.edu.ph');
+if ($institution === null) {
+    throw new RuntimeException('No institution is registered for wmsu.edu.ph.');
 }
 
 $pdo->beginTransaction();
@@ -65,9 +66,9 @@ try {
         'INSERT INTO users
             (institution_id, first_name, last_name, email, password_hash, role, is_admin, is_verified,
              failed_login_attempts, locked_until, otp_code, otp_purpose, otp_expires_at)
-         VALUES (1, ?, ?, ?, ?, ?, ?, 1, 0, NULL, NULL, NULL, NULL)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, NULL, NULL, NULL, NULL)
          ON DUPLICATE KEY UPDATE
-            institution_id = 1, first_name = VALUES(first_name), last_name = VALUES(last_name),
+            institution_id = VALUES(institution_id), first_name = VALUES(first_name), last_name = VALUES(last_name),
             password_hash = VALUES(password_hash), role = VALUES(role), is_admin = VALUES(is_admin),
             is_verified = 1, failed_login_attempts = 0, locked_until = NULL,
             otp_code = NULL, otp_purpose = NULL, otp_expires_at = NULL'
@@ -75,6 +76,7 @@ try {
 
     foreach ($accounts as $key => $account) {
         $stmt->execute([
+            $institution,
             $account['first_name'],
             $account['last_name'],
             $account['email'],

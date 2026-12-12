@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/institutions.php';
 
 function start_session(): void
 {
@@ -42,24 +43,7 @@ function is_valid_wmsu_email(string $email): bool
     if (count($parts) !== 2) {
         return false;
     }
-    $domain = $parts[1];
-    if ($domain === 'wmsu.edu.ph' || $domain === 'school.edu.ph') {
-        return true;
-    }
-    try {
-        $pdo = db();
-        $stmt = $pdo->prepare('SELECT id FROM institutions WHERE domain = ? AND status = "active" LIMIT 1');
-        $stmt->execute([$domain]);
-        if ($stmt->fetch()) {
-            return true;
-        }
-    } catch (Throwable) {
-        // Fallback gracefully
-    }
-    if (preg_match('/(\.edu|\.edu\.ph|\.ac\.ph)$/i', $domain)) {
-        return true;
-    }
-    return false;
+    return resolve_institution_id(db(), $email) !== null;
 }
 
 function register_user(array $userData, ?PDO $pdo = null): array
@@ -83,18 +67,9 @@ function register_user(array $userData, ?PDO $pdo = null): array
         $program = 'BSCS';
     }
 
-    $institutionId = (int)($userData['institution_id'] ?? 0);
-    if ($institutionId <= 0) {
-        $parts = explode('@', $email);
-        $domain = $parts[1] ?? '';
-        try {
-            $stmt = $pdo->prepare('SELECT id FROM institutions WHERE domain = ? LIMIT 1');
-            $stmt->execute([$domain]);
-            $inst = $stmt->fetch();
-            $institutionId = $inst ? (int)$inst['id'] : 1;
-        } catch (Throwable) {
-            $institutionId = 1;
-        }
+    $institutionId = institution_for_account($pdo, $email, $userData['institution_id'] ?? null);
+    if ($institutionId === null) {
+        throw new InvalidArgumentException('No registered institution matches this email domain');
     }
 
     if ($password === '') {

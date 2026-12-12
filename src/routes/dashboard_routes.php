@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../db.php';
 require_once __DIR__ . '/../response.php';
 require_once __DIR__ . '/../auth.php';
+require_once __DIR__ . '/../challenge_access.php';
 
 function handle_dashboard_routes(string $method, string $path): bool
 {
@@ -29,25 +30,10 @@ function handle_dashboard_routes(string $method, string $path): bool
         $submitted = (int)$subCountStmt->fetchColumn();
 
         // Average score
-        $avgStmt = $pdo->prepare('SELECT ROUND(AVG(s.final_score), 1) FROM submissions s JOIN challenges c ON c.challenge_id = s.challenge_id JOIN rooms r ON r.room_id = c.room_id WHERE s.student_id = ? AND s.final_score IS NOT NULL AND r.institution_id = ?');
+        $avgStmt = $pdo->prepare('SELECT ROUND(AVG(s.final_score), 1) FROM submissions s JOIN challenges c ON c.challenge_id = s.challenge_id JOIN rooms r ON r.room_id = c.room_id WHERE s.student_id = ? AND s.status = "reviewed" AND r.institution_id = ?');
         $avgStmt->execute([$studentId, (int)($user['institution_id'] ?? 0)]);
         $avgScore = $avgStmt->fetchColumn();
         $averageScore = $avgScore !== null ? (float)$avgScore : null;
-
-        // Upcoming challenges
-        $upStmt = $pdo->prepare('
-            SELECT COUNT(*)
-            FROM challenges c
-            JOIN enrollments e ON c.room_id = e.room_id
-            JOIN rooms r ON r.room_id = c.room_id
-            LEFT JOIN submissions s ON c.challenge_id = s.challenge_id AND s.student_id = ?
-            WHERE e.student_id = ?
-              AND r.institution_id = ?
-              AND c.deadline > NOW()
-              AND (s.submission_id IS NULL OR s.status = "in_progress")
-        ');
-        $upStmt->execute([$studentId, $studentId, (int)($user['institution_id'] ?? 0)]);
-        $upcoming = (int)$upStmt->fetchColumn();
 
         // Challenges list
         $chalStmt = $pdo->prepare('
@@ -55,7 +41,11 @@ function handle_dashboard_routes(string $method, string $path): bool
                 c.challenge_id,
                 c.title,
                 r.name AS room_name,
+                c.language,
                 c.deadline,
+                c.starts_at,
+                c.target_section,
+                c.room_id,
                 s.submission_id,
                 s.status,
                 s.final_score,
@@ -65,12 +55,19 @@ function handle_dashboard_routes(string $method, string $path): bool
             JOIN rooms r ON c.room_id = r.room_id
             LEFT JOIN submissions s ON c.challenge_id = s.challenge_id AND s.student_id = ?
             LEFT JOIN reviews rev ON s.submission_id = rev.submission_id
-            WHERE e.student_id = ? AND r.institution_id = ?
+            WHERE e.student_id = ? AND r.institution_id = ? AND r.is_archived = 0
             ORDER BY c.deadline ASC
-            LIMIT 20
         ');
         $chalStmt->execute([$studentId, $studentId, (int)($user['institution_id'] ?? 0)]);
-        $challenges = $chalStmt->fetchAll();
+        $challenges = array_values(array_filter(
+            $chalStmt->fetchAll(),
+            static fn ($c) => section_matches($c['target_section'], $user['section'])
+        ));
+        $now = date('Y-m-d H:i:s');
+        $upcoming = count(array_filter(
+            $challenges,
+            static fn ($c) => $c['deadline'] > $now && in_array($c['status'], [null, 'in_progress'], true)
+        ));
 
         json_response([
             'rooms_joined'  => $roomsJoined,
@@ -120,7 +117,7 @@ function handle_dashboard_routes(string $method, string $path): bool
         JOIN challenges c ON s.challenge_id = c.challenge_id
         JOIN rooms r ON c.room_id = r.room_id
         WHERE ((r.created_by = ? AND r.institution_id = ?) OR ? = 1)
-          AND s.final_score IS NOT NULL
+          AND s.status = "reviewed"
     ');
     $avgStmt->execute([$profId, (int)($user['institution_id'] ?? 0), $isAdmin]);
     $avg = $avgStmt->fetchColumn();

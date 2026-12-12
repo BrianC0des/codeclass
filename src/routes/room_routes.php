@@ -6,6 +6,7 @@ require_once __DIR__ . '/../response.php';
 require_once __DIR__ . '/../auth.php';
 require_once __DIR__ . '/../term.php';
 require_once __DIR__ . '/../grader.php';
+require_once __DIR__ . '/../challenge_access.php';
 
 function generate_join_code(PDO $pdo): string
 {
@@ -24,6 +25,31 @@ function generate_join_code(PDO $pdo): string
         }
     }
     throw new RuntimeException('Failed to generate unique join code');
+}
+
+function room_posts(PDO $pdo, int $roomId): array
+{
+    $stmt = $pdo->prepare('
+        SELECT p.post_id, p.body, p.created_at, CONCAT(u.first_name, " ", u.last_name) AS author
+        FROM room_posts p JOIN users u ON u.user_id = p.author_id
+        WHERE p.room_id = ? ORDER BY p.post_id DESC LIMIT 100
+    ');
+    $stmt->execute([$roomId]);
+    return $stmt->fetchAll();
+}
+
+function managed_room(PDO $pdo, array $user, int $roomId): array
+{
+    $stmt = $pdo->prepare('SELECT room_id, name, created_by, institution_id FROM rooms WHERE room_id = ?');
+    $stmt->execute([$roomId]);
+    $room = $stmt->fetch();
+    if (!$room) {
+        json_error('Room not found', 404);
+    }
+    if (!is_room_manager($user, $room)) {
+        json_error('Forbidden. You do not manage this room.', 403);
+    }
+    return $room;
 }
 
 function handle_room_routes(string $method, string $path): bool
@@ -293,12 +319,11 @@ function handle_room_routes(string $method, string $path): bool
                     continue;
                 }
 
-                $rubrics = $c['rubrics'] ?? null;
-                if (empty($rubrics)) {
-                    $rubricsJson = json_encode(DEFAULT_CHALLENGE_RUBRIC, JSON_UNESCAPED_SLASHES);
-                } else {
-                    $rubricsJson = is_string($rubrics) ? $rubrics : json_encode($rubrics, JSON_UNESCAPED_SLASHES);
+                [$rubrics, $rubricError] = rubric_from_input($c['rubrics'] ?? null);
+                if ($rubricError !== null) {
+                    throw new InvalidArgumentException("\"{$title}\": {$rubricError}");
                 }
+                $rubricsJson = json_encode($rubrics, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
                 $chalStmt->execute([$roomId, $title, $desc, $lang, $diff, $starter, $deadline, $rubricsJson]);
                 $cId = (int)$pdo->lastInsertId();
@@ -332,7 +357,7 @@ function handle_room_routes(string $method, string $path): bool
             return true;
         } catch (Throwable $e) {
             $pdo->rollBack();
-            json_error('Failed to import challenges: ' . $e->getMessage(), 500);
+            json_error('Nothing was imported. ' . $e->getMessage(), $e instanceof InvalidArgumentException ? 400 : 500);
         }
     }
 
@@ -340,22 +365,26 @@ function handle_room_routes(string $method, string $path): bool
     if ($method === 'POST' && $path === '/api/rooms/join') {
         $user = require_role('student');
         $body = read_json();
-        $code = strtoupper(trim($body['join_code'] ?? ''));
+        // Codes get copied off a board: ignore spaces, dashes and letter case.
+        $code = strtoupper((string)preg_replace('/[^A-Za-z0-9]/', '', (string)($body['join_code'] ?? '')));
 
         if ($code === '') {
             json_error('Please enter a join code');
         }
 
-        $stmt = $pdo->prepare('SELECT room_id, name, subject_code, program, school_year, semester, year_level, section, institution_id FROM rooms WHERE join_code = ? LIMIT 1');
+        $stmt = $pdo->prepare('SELECT room_id, name, subject_code, program, school_year, semester, year_level, section, institution_id, is_archived FROM rooms WHERE join_code = ? LIMIT 1');
         $stmt->execute([$code]);
         $room = $stmt->fetch();
 
         if (!$room) {
-            json_error('Invalid join code. Room not found.', 404);
+            json_error('No class uses that code. Check it with your professor.', 404);
         }
 
         if ((int)($room['institution_id'] ?? 0) !== (int)($user['institution_id'] ?? 0)) {
-            json_error('This room belongs to a different institution.', 403);
+            json_error('This class belongs to a different school than your account.', 403);
+        }
+        if ((int)$room['is_archived'] === 1) {
+            json_error('This class is archived and no longer accepts students.', 403);
         }
 
         $roomId = (int)$room['room_id'];
@@ -421,6 +450,8 @@ function handle_room_routes(string $method, string $path): bool
                     c.language,
                     c.difficulty,
                     c.deadline,
+                    c.starts_at,
+                    c.target_section,
                     s.submission_id,
                     s.status,
                     s.final_score,
@@ -432,7 +463,10 @@ function handle_room_routes(string $method, string $path): bool
                 ORDER BY c.deadline ASC
             ');
             $chalStmt->execute([$user['user_id'], $roomId]);
-            $challenges = $chalStmt->fetchAll();
+            $challenges = array_values(array_filter(
+                $chalStmt->fetchAll(),
+                static fn ($c) => section_matches($c['target_section'], $user['section'])
+            ));
 
             $studStmt = $pdo->prepare('
                 SELECT u.user_id, u.first_name, u.middle_name, u.last_name, u.program, u.year_level, u.section
@@ -450,6 +484,7 @@ function handle_room_routes(string $method, string $path): bool
                 'room'       => $room,
                 'challenges' => $challenges,
                 'students'   => $students,
+                'posts'      => room_posts($pdo, $roomId),
             ]);
             return true;
         }
@@ -476,7 +511,11 @@ function handle_room_routes(string $method, string $path): bool
         $challenges = $chalStmt->fetchAll();
 
         $studStmt = $pdo->prepare('
-            SELECT u.user_id, u.first_name, u.middle_name, u.last_name, u.email, u.student_number, u.program, u.year_level, u.section
+            SELECT u.user_id, u.first_name, u.middle_name, u.last_name, u.email, u.student_number, u.program, u.year_level, u.section,
+                (SELECT COUNT(*) FROM submissions s JOIN challenges c ON c.challenge_id = s.challenge_id
+                 WHERE c.room_id = e.room_id AND s.student_id = u.user_id AND s.status <> "in_progress") AS completed_count,
+                (SELECT ROUND(AVG(s.final_score), 1) FROM submissions s JOIN challenges c ON c.challenge_id = s.challenge_id
+                 WHERE c.room_id = e.room_id AND s.student_id = u.user_id AND s.status = "reviewed") AS avg_score
             FROM enrollments e
             JOIN users u ON e.student_id = u.user_id
             WHERE e.room_id = ?
@@ -489,8 +528,48 @@ function handle_room_routes(string $method, string $path): bool
             'room'       => $room,
             'challenges' => $challenges,
             'students'   => $students,
+            'posts'      => room_posts($pdo, $roomId),
         ]);
         return true;
+    }
+
+    // POST /api/rooms/:id/posts { body } (announcement)
+    if ($method === 'POST' && preg_match('#^/api/rooms/(\d+)/posts$#', $path, $m)) {
+        $user = require_role('professor');
+        $room = managed_room($pdo, $user, (int)$m[1]);
+        $text = trim((string)(read_json()['body'] ?? ''));
+        if ($text === '' || mb_strlen($text) > 5000) {
+            json_error('Write an announcement of up to 5,000 characters.');
+        }
+        $pdo->prepare('INSERT INTO room_posts (room_id, author_id, body) VALUES (?, ?, ?)')->execute([$room['room_id'], $user['user_id'], $text]);
+        json_response(['posts' => room_posts($pdo, (int)$room['room_id'])], 201);
+    }
+
+    // DELETE /api/rooms/:id/posts/:postId
+    if ($method === 'DELETE' && preg_match('#^/api/rooms/(\d+)/posts/(\d+)$#', $path, $m)) {
+        $user = require_role('professor');
+        $room = managed_room($pdo, $user, (int)$m[1]);
+        $pdo->prepare('DELETE FROM room_posts WHERE post_id = ? AND room_id = ?')->execute([(int)$m[2], $room['room_id']]);
+        json_response(['posts' => room_posts($pdo, (int)$room['room_id'])]);
+    }
+
+    // GET /api/rooms/:id/challenges/export (full challenges, in the format the importer reads)
+    if ($method === 'GET' && preg_match('#^/api/rooms/(\d+)/challenges/export$#', $path, $m)) {
+        $user = require_role('professor');
+        $room = managed_room($pdo, $user, (int)$m[1]);
+        $stmt = $pdo->prepare('SELECT * FROM challenges WHERE room_id = ? ORDER BY challenge_id');
+        $stmt->execute([$room['room_id']]);
+        $tc = $pdo->prepare('SELECT input, expected_output, is_hidden FROM test_cases WHERE challenge_id = ? ORDER BY test_case_id');
+        $out = [];
+        foreach ($stmt->fetchAll() as $c) {
+            $tc->execute([$c['challenge_id']]);
+            $out[] = [
+                'title' => $c['title'], 'description' => $c['description'], 'language' => $c['language'],
+                'difficulty' => $c['difficulty'], 'starter_code' => $c['starter_code'], 'deadline' => $c['deadline'],
+                'rubrics' => rubric_decode($c['rubrics_json']), 'test_cases' => $tc->fetchAll(),
+            ];
+        }
+        json_response(['challenges' => $out]);
     }
 
     // PUT /api/rooms/:id/archive (accepts { is_archived: 0|1 })
@@ -697,7 +776,7 @@ function handle_room_routes(string $method, string $path): bool
                 $copyAttempts = (int)$sub['copy_attempts'];
                 $isFlagged    = ($tabSwitches >= 3 || $windowBlurs >= 5);
 
-                if ($score !== null && $score >= 100) {
+                if ($rawStatus === 'graded' && $totalTestCount > 0 && $passedCount >= $totalTestCount) {
                     $perfectScores++;
                 }
                 if ($isFlagged) {
@@ -749,66 +828,39 @@ function handle_room_routes(string $method, string $path): bool
         $body   = read_json();
 
         $challengeId = (int)($body['challenge_id'] ?? 0);
-        $minScore    = isset($body['min_score']) ? (int)$body['min_score'] : 100;
-
-        if ($challengeId <= 0) {
-            json_error('challenge_id is required', 422);
+        managed_room($pdo, $user, $roomId);
+        $chal = $pdo->prepare('SELECT rubrics_json FROM challenges WHERE challenge_id = ? AND room_id = ?');
+        $chal->execute([$challengeId, $roomId]);
+        $row = $chal->fetch();
+        if (!$row) {
+            json_error('Challenge not found', 404);
         }
-        if ($minScore < 0 || $minScore > 100) {
-            json_error('min_score must be between 0 and 100', 422);
-        }
-
-        // Verify room ownership
-        $roomStmt = $pdo->prepare('SELECT created_by, institution_id FROM rooms WHERE room_id = ? LIMIT 1');
-        $roomStmt->execute([$roomId]);
-        $room = $roomStmt->fetch();
-        if (!$room) {
-            json_error('Room not found', 404);
-        }
-        if (empty($user['is_admin']) && ((int)$room['created_by'] !== (int)$user['user_id'] || (int)$room['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
-            json_error('Forbidden. You do not manage this room.', 403);
-        }
-
-        // Collect graded submissions with score >= minScore that are not yet 'reviewed'
+        // Full marks on every criterion for work that passed all tests and has no review yet.
+        $scores = array_column(rubric_decode($row['rubrics_json']), 'max_points', 'id');
         $subStmt = $pdo->prepare('
-            SELECT s.submission_id, s.student_id, s.final_score
-            FROM submissions s
-            JOIN challenges c ON c.challenge_id = s.challenge_id
-            WHERE s.challenge_id = ?
-              AND c.room_id = ?
-              AND s.final_score >= ?
-              AND s.status != "reviewed"
-              AND s.status != "in_progress"
+            SELECT s.submission_id
+            FROM submissions s JOIN test_results tr ON tr.submission_id = s.submission_id
+            WHERE s.challenge_id = ? AND s.status = "graded"
+            GROUP BY s.submission_id
+            HAVING MIN(tr.passed) = 1
         ');
-        $subStmt->execute([$challengeId, $roomId, $minScore]);
-        $toApprove = $subStmt->fetchAll();
+        $subStmt->execute([$challengeId]);
+        $ids = $subStmt->fetchAll(PDO::FETCH_COLUMN);
 
-        $count = 0;
         $pdo->beginTransaction();
         try {
-            $updateSub = $pdo->prepare('UPDATE submissions SET status = "reviewed" WHERE submission_id = ?');
-            $upsertRev = $pdo->prepare('
-                INSERT INTO reviews (submission_id, reviewed_by, feedback)
-                VALUES (?, ?, ?)
-                ON DUPLICATE KEY UPDATE reviewed_by = VALUES(reviewed_by), feedback = VALUES(feedback)
-            ');
-            foreach ($toApprove as $sub) {
-                $updateSub->execute([(int)$sub['submission_id']]);
-                $upsertRev->execute([
-                    (int)$sub['submission_id'],
-                    (int)$user['user_id'],
-                    "Auto-approved: score {$sub['final_score']}/100 meets batch threshold of {$minScore}%.",
-                ]);
-                $count++;
+            $upd = $pdo->prepare('UPDATE submissions SET status = "reviewed", final_score = ?, rubric_scores_json = ? WHERE submission_id = ?');
+            $rev = $pdo->prepare('INSERT INTO reviews (submission_id, reviewed_by, feedback) VALUES (?, ?, "") ON DUPLICATE KEY UPDATE reviewed_by = VALUES(reviewed_by)');
+            foreach ($ids as $id) {
+                $upd->execute([min(100, array_sum($scores)), json_encode($scores, JSON_FORCE_OBJECT), $id]);
+                $rev->execute([$id, $user['user_id']]);
             }
             $pdo->commit();
         } catch (Throwable $e) {
             $pdo->rollBack();
-            json_error('Batch approve failed: ' . $e->getMessage(), 500);
+            throw $e;
         }
-
-        json_response(['approved_count' => $count, 'min_score' => $minScore, 'challenge_id' => $challengeId]);
-        return true;
+        json_response(['approved_count' => count($ids), 'challenge_id' => $challengeId]);
     }
 
     return false;

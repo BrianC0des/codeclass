@@ -22,12 +22,15 @@ if (!function_exists('load_env')) {
 
 $env = load_env(__DIR__ . '/.env');
 
+// Deadlines are typed as local wall-clock time, so PHP and MySQL must both use the school's zone.
+date_default_timezone_set($env['APP_TIMEZONE'] ?? 'Asia/Manila');
+
 return [
     'offline_mode' => filter_var($env['OFFLINE_MODE'] ?? 'false', FILTER_VALIDATE_BOOLEAN),
     'db' => [
         'host' => $env['DB_HOST'] ?? '127.0.0.1',
         'port' => (int)($env['DB_PORT'] ?? 3306),
-        'name' => $env['DB_NAME'] ?? 'coderoom',
+        'name' => getenv('CODEROOM_DB_NAME') ?: ($env['DB_NAME'] ?? 'coderoom'),
         'user' => $env['DB_USER'] ?? 'root',
         'pass' => $env['MYSQL_ROOT_PASSWORD'] ?? '',
     ],

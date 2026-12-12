@@ -35,6 +35,8 @@ const GRADER_SLOT_WAIT_SECONDS = 20;      // how long a job waits for a free slo
 const GRADER_RUN_BUDGET_SECONDS = 60;     // total wall time for all test runs of one submission
 const GRADER_MAX_TIMEOUTS      = 2;       // stop running further tests after this many timeouts
 
+const GRADER_UNAVAILABLE = 'The code runner is not available right now. Your code is saved. Tell your professor.';
+
 const DEFAULT_CHALLENGE_RUBRIC = [
     [
         'id'          => 'correctness',
@@ -49,6 +51,7 @@ const DEFAULT_CHALLENGE_RUBRIC = [
         'description' => 'Appropriate time/space complexity and clean control flow',
         'max_points'  => 20,
         'is_auto'     => false,
+        'levels'      => [['label' => 'Sound approach', 'points' => 20], ['label' => 'Works but roundabout', 'points' => 12], ['label' => 'Major logic gaps', 'points' => 5], ['label' => 'Missing', 'points' => 0]],
     ],
     [
         'id'          => 'style',
@@ -56,6 +59,7 @@ const DEFAULT_CHALLENGE_RUBRIC = [
         'description' => 'Clear variable naming, modular structure, and formatting',
         'max_points'  => 10,
         'is_auto'     => false,
+        'levels'      => [['label' => 'Good', 'points' => 10], ['label' => 'Needs work', 'points' => 5], ['label' => 'Poor', 'points' => 0]],
     ],
     [
         'id'          => 'edge_cases',
@@ -63,6 +67,7 @@ const DEFAULT_CHALLENGE_RUBRIC = [
         'description' => 'Handles boundary inputs without hardcoding',
         'max_points'  => 10,
         'is_auto'     => false,
+        'levels'      => [['label' => 'Good', 'points' => 10], ['label' => 'Needs work', 'points' => 5], ['label' => 'Poor', 'points' => 0]],
     ],
 ];
 
@@ -254,6 +259,7 @@ function grader_docker_base(string $name, string $workdir, bool $writable): arra
 {
     return [
         'docker', 'run', '--rm', '-i',
+        '--pull', 'never', // a missing image must fail at once, not hang on a download
         '--name', $name,
         '--network', 'none',
         '--memory', '256m',
@@ -268,6 +274,7 @@ function grader_docker_base(string $name, string $workdir, bool $writable): arra
         '--ulimit', 'nofile=256:256',
         '--ulimit', 'fsize=10485760',
         '-e', 'HOME=/tmp',
+        '-e', 'PYTHONPYCACHEPREFIX=/tmp',
         '-v', $workdir . ':/work' . ($writable ? '' : ':ro'),
         '-w', '/work',
     ];
@@ -388,6 +395,23 @@ function grader_rrmdir(string $dir): void
     @rmdir($dir);
 }
 
+/** Compiles the source in $workdir. Returns ['status' => 'ok'|'compile_error'|'error', 'message' => string]. */
+function grader_compile(array $cfg, string $workdir): array
+{
+    $name = 'coderoom-c-' . bin2hex(random_bytes(6));
+    $cmd = array_merge(grader_docker_base($name, $workdir, true), [$cfg['image'], 'sh', '-c', $cfg['compile']]);
+    [$exit, $out, $err, $timedOut] = grader_exec($cmd, '', GRADER_COMPILE_TIMEOUT, $name);
+    if ($exit === 125) {
+        error_log('grader: docker failed: ' . trim($err));
+        return ['status' => 'error', 'message' => GRADER_UNAVAILABLE];
+    }
+    if ($timedOut || $exit !== 0) {
+        $msg = $timedOut ? 'Compilation timed out' : trim($err . "\n" . $out);
+        return ['status' => 'compile_error', 'message' => substr(str_replace('/work/', '', $msg), 0, 4000)];
+    }
+    return ['status' => 'ok', 'message' => ''];
+}
+
 /**
  * Grade a submission inside isolated Docker containers with anti-hardcode enforcement.
  *
@@ -460,20 +484,15 @@ function grade_submission(string $language, string $code, array $test_cases): ar
         chmod($workdir . '/' . $cfg['file'], 0644);
 
         // ---- Compilation step (writable mount) ----
-        $cName = 'coderoom-c-' . bin2hex(random_bytes(6));
-        $cmd = array_merge(
-            grader_docker_base($cName, $workdir, true),
-            [$cfg['image'], 'sh', '-c', $cfg['compile']]
-        );
-        [$exit, $cOut, $cErr, $cTimeout] = grader_exec($cmd, '', GRADER_COMPILE_TIMEOUT, $cName);
-
-        if ($cTimeout || $exit !== 0) {
-            $msg = $cTimeout ? 'Compilation timed out' : trim($cErr . "\n" . $cOut);
-            $msg = substr(str_replace('/work/', '', $msg), 0, 4000);
+        $compiled = grader_compile($cfg, $workdir);
+        if ($compiled['status'] === 'error') {
+            return grader_fail($compiled['message'], $total);
+        }
+        if ($compiled['status'] === 'compile_error') {
             return [
                 'status'           => 'compile_error',
                 'final_score'      => 0,
-                'error_message'    => $msg,
+                'error_message'    => $compiled['message'],
                 'hardcode_warning' => null,
                 'passed_count'     => 0,
                 'total_count'      => $total,
@@ -517,6 +536,10 @@ function grade_submission(string $language, string $code, array $test_cases): ar
             [$exit, $stdout, $stderr, $timedOut] = grader_exec($cmd, $input, $cfg['timeout'], $rName);
             $ms = (int) round((microtime(true) - $t0) * 1000);
             $maxMs = max($maxMs, $ms);
+
+            if ($exit === 125) { // docker itself failed, which is never the student's fault
+                return grader_fail(GRADER_UNAVAILABLE, $total);
+            }
 
             $oom = $exit === 137
                 || stripos($stderr, 'OutOfMemoryError') !== false

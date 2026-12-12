@@ -23,7 +23,7 @@ INSERT INTO institutions (name, short_name, domain, plan_tier, max_students, sta
 
 CREATE TABLE users (
   user_id               INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  institution_id        INT NOT NULL DEFAULT 1,
+  institution_id        INT NOT NULL,
   first_name            VARCHAR(60)  NOT NULL,
   middle_name           VARCHAR(60)  NULL,
   last_name             VARCHAR(60)  NOT NULL,
@@ -52,7 +52,7 @@ CREATE TABLE users (
 
 CREATE TABLE rooms (
   room_id        INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  institution_id INT NOT NULL DEFAULT 1,
+  institution_id INT NOT NULL,
   created_by     INT UNSIGNED NOT NULL,
   name           VARCHAR(120) NOT NULL,
   join_code      VARCHAR(16)  NOT NULL,
@@ -125,6 +125,7 @@ CREATE TABLE submissions (
   status             ENUM('in_progress','submitted','graded','reviewed') NOT NULL DEFAULT 'in_progress',
   final_score        TINYINT UNSIGNED NULL,
   rubric_scores_json JSON NULL,
+  compile_error      TEXT NULL,
   submitted_at       DATETIME NULL,
   PRIMARY KEY (submission_id),
   UNIQUE KEY uq_one_attempt (challenge_id, student_id),
@@ -166,6 +167,18 @@ CREATE TABLE reviews (
   KEY idx_rev_user (reviewed_by),
   CONSTRAINT fk_rev_sub  FOREIGN KEY (submission_id) REFERENCES submissions (submission_id) ON DELETE CASCADE,
   CONSTRAINT fk_rev_user FOREIGN KEY (reviewed_by)   REFERENCES users (user_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE room_posts (
+  post_id    INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  room_id    INT UNSIGNED NOT NULL,
+  author_id  INT UNSIGNED NOT NULL,
+  body       TEXT NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (post_id),
+  KEY idx_posts_room (room_id, post_id),
+  CONSTRAINT fk_post_room FOREIGN KEY (room_id) REFERENCES rooms (room_id) ON DELETE CASCADE,
+  CONSTRAINT fk_post_user FOREIGN KEY (author_id) REFERENCES users (user_id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 CREATE TABLE admin_audit_logs (

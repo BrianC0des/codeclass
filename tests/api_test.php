@@ -1,0 +1,187 @@
+<?php
+/**
+ * End-to-end API checks against the throwaway coderoom_test database and real Docker grader.
+ * Run: php tests/api_test.php
+ */
+declare(strict_types=1);
+
+const PORT = 8099;
+const PASSWORD = 'Testing-only-1';
+$root = dirname(__DIR__);
+require "$root/config.php"; // same time zone as the server
+passthru(PHP_BINARY . ' ' . escapeshellarg("$root/scripts/setup_test_db.php"), $rc);
+if ($rc !== 0) {
+    exit(1);
+}
+$server = proc_open(
+    [PHP_BINARY, '-S', '127.0.0.1:' . PORT, '-t', "$root/public", "$root/public/index.php"],
+    [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']],
+    $pipes, null, ['CODEROOM_DB_NAME' => 'coderoom_test', 'PHP_CLI_SERVER_WORKERS' => '6'] + getenv()
+);
+register_shutdown_function(static function () use ($server) { proc_terminate($server); });
+for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', PORT); $i++) {
+    usleep(100000);
+}
+
+$pass = $fail = 0;
+function ok(string $name, bool $cond, mixed $detail = null): void
+{
+    global $pass, $fail;
+    $cond ? $pass++ : $fail++;
+    echo $cond ? "  ok    $name\n" : "  FAIL  $name " . json_encode($detail) . "\n";
+}
+final class Client
+{
+    private CurlHandle $ch;
+    public function __construct(string $email = '')
+    {
+        $this->ch = curl_init();
+        curl_setopt_array($this->ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_COOKIEFILE => '', CURLOPT_TIMEOUT => 90]);
+        if ($email !== '') {
+            [$s, $b] = $this->call('POST', '/login', ['email' => $email, 'password' => PASSWORD]);
+            $s === 200 || throw new RuntimeException("login failed for $email: " . json_encode($b));
+        }
+    }
+    public function call(string $method, string $path, ?array $body = null): array
+    {
+        curl_setopt_array($this->ch, [
+            CURLOPT_URL => 'http://127.0.0.1:' . PORT . '/api' . $path, CURLOPT_CUSTOMREQUEST => $method,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'], CURLOPT_POSTFIELDS => $body === null ? '' : json_encode($body),
+        ]);
+        $raw = (string)curl_exec($this->ch);
+        return [curl_getinfo($this->ch, CURLINFO_RESPONSE_CODE), json_decode($raw, true) ?? $raw];
+    }
+}
+
+echo "Schools and joining\n";
+$admin = new Client('admin@wmsu.edu.ph');
+[$s, $b] = $admin->call('POST', '/admin/users', ['first_name' => 'New', 'last_name' => 'Prof', 'email' => 'newprof@wmsu.edu.ph', 'password' => PASSWORD, 'institution_id' => 1]);
+ok('admin-created professor gets the school of the email domain', $s === 201 && $b['user']['institution_id'] === 4, $b);
+[$s, $b] = $admin->call('POST', '/admin/users', ['first_name' => 'X', 'last_name' => 'Y', 'email' => 'x@nowhere.edu.ph', 'password' => PASSWORD]);
+ok('unknown school is rejected instead of falling back to id 1', $s === 400, $b);
+[$s, $b] = $admin->call('POST', '/admin/users/import', ['users' => [['first_name' => 'Csv', 'last_name' => 'Kid', 'email' => 'csv@wmsu.edu.ph', 'student_number' => '2024-00077', 'password' => PASSWORD, 'section' => 'BSCS 2B']]]);
+ok('CSV import works', $s === 200 || $s === 201, $b);
+[$s, $b] = (new Client())->call('POST', '/register', ['first_name' => 'Reg', 'last_name' => 'Istered', 'email' => 'reg@wmsu.edu.ph', 'password' => PASSWORD, 'student_number' => '2024-00088', 'year_level' => '2nd Year', 'section' => 'BSCS 2A']);
+ok('self registration works', $s === 201, $b);
+
+$prof = new Client('newprof@wmsu.edu.ph');
+[$s, $b] = $prof->call('POST', '/rooms', ['name' => 'Data Structures', 'section' => 'BSCS 2A']);
+$room = $b['room'];
+ok('professor creates a room', $s === 201, $b);
+$stu = new Client('student1@wmsu.edu.ph');
+$messy = ' ' . strtolower(substr($room['join_code'], 0, 3)) . '-' . substr($room['join_code'], 3) . ' ';
+[$s, $b] = $stu->call('POST', '/rooms/join', ['join_code' => $messy]);
+ok('same-domain student joins (messy code)', $s === 200, $b);
+[$s] = (new Client('csv@wmsu.edu.ph'))->call('POST', '/rooms/join', ['join_code' => $room['join_code']]);
+ok('CSV-imported student joins', $s === 200);
+$other = new Client('student@msu.edu.ph');
+[$s] = $other->call('POST', '/rooms/join', ['join_code' => $room['join_code']]);
+ok('student from another school is refused', $s === 403);
+[$s, $b] = $prof->call('GET', "/rooms/{$room['room_id']}");
+ok('professor sees both students', $s === 200 && count($b['students']) === 2, $b);
+
+echo "Announcements\n";
+[$s] = $stu->call('POST', "/rooms/{$room['room_id']}/posts", ['body' => 'hi']);
+ok('student cannot post', $s === 403);
+$prof->call('POST', "/rooms/{$room['room_id']}/posts", ['body' => 'Quiz on Friday']);
+[, $b] = $stu->call('GET', "/rooms/{$room['room_id']}");
+ok('student reads a saved announcement', ($b['posts'][0]['body'] ?? '') === 'Quiz on Friday', $b['posts'] ?? null);
+
+echo "Challenges and rubrics\n";
+$rubric = [
+    ['criterion' => 'Tests', 'max_points' => 60, 'is_auto' => true],
+    ['criterion' => 'Logic', 'max_points' => 30, 'is_auto' => false, 'levels' => [['label' => 'Full', 'points' => 30], ['label' => 'None', 'points' => 0]]],
+    ['criterion' => 'Style', 'max_points' => 10, 'is_auto' => false],
+];
+$new = ['room_id' => $room['room_id'], 'title' => 'Sum', 'description' => 'Add two numbers', 'language' => 'Python', 'deadline' => date('Y-m-d H:i:s', time() + 86400),
+    'rubrics' => $rubric, 'test_cases' => [['input' => "1 2\n", 'expected_output' => '3'], ['input' => "5 5\n", 'expected_output' => '10', 'is_hidden' => 1]]];
+$bad = $new;
+$bad['rubrics'][0]['max_points'] = 50;
+[$s, $b] = $prof->call('POST', '/challenges', $bad);
+ok('rubric that does not total 100 is rejected', $s === 400 && str_contains($b['error'], '90'), $b);
+[$s, $b] = $prof->call('POST', '/challenges', $new);
+$cid = $b['challenge']['challenge_id'] ?? 0;
+$ids = array_column($b['challenge']['rubrics'] ?? [], 'id');
+ok('criteria get unique ids', $s === 201 && count(array_unique($ids)) === 3, $b);
+[, $b] = $stu->call('GET', "/challenges/$cid");
+$sid = $b['submission']['submission_id'] ?? 0;
+ok('student sees the sample but never the hidden case', count($b['test_cases']) === 1 && $b['hidden_count'] === 1 && !str_contains(json_encode($b), '5 5'), $b);
+[$s] = $other->call('GET', "/challenges/$cid");
+ok('outsider cannot open it', $s === 403);
+
+echo "Running code\n";
+$good = "a, b = map(int, input().split())\nprint(a + b)\n";
+[$s, $b] = $stu->call('POST', "/challenges/$cid/run", ['code' => $good, 'custom_cases' => [['input' => '7 8'], ['input' => '1 1', 'expected_output' => '3']]]);
+ok('sample and custom cases run', array_column($b['results'] ?? [], 'status') === ['passed', 'finished', 'wrong_answer'] && $b['results'][1]['actual_output'] === '15', $b);
+[, $b] = $stu->call('POST', "/challenges/$cid/run", ['code' => 'print(']);
+ok('syntax error is reported', $b['status'] === 'compile_error' && str_contains($b['message'], 'SyntaxError'), $b);
+[$s, $b] = $stu->call('POST', "/challenges/$cid/terminal", ['code' => "n = input('Name: ')\nprint('Hello', n)\n"]);
+$tid = $b['session_id'] ?? '';
+$text = '';
+$offset = 0;
+$sent = false;
+for ($i = 0; $i < 150; $i++) {
+    [, $b] = $stu->call('GET', "/terminal/$tid?offset=$offset");
+    $text .= $b['output'];
+    $offset = $b['offset'];
+    if (!$sent && str_contains($text, 'Name: ')) {
+        $stu->call('POST', "/terminal/$tid/", []);
+        $stu->call('POST', "/terminal/$tid", ['text' => "Sari\n"]);
+        $sent = true;
+    }
+    if (!in_array($b['status'], ['starting', 'running'], true)) {
+        break;
+    }
+    usleep(100000);
+}
+ok('interactive terminal answers typed input', $text === "Name: Hello Sari\n" && $b['exit_code'] === 0, [$text, $b]);
+[$s] = $prof->call('GET', "/terminal/$tid?offset=0");
+ok('nobody else can read that terminal', $s === 404);
+
+echo "Submitting and grading\n";
+[$s] = $stu->call('PUT', "/submissions/$sid", ['code' => $good]);
+ok('draft saves', $s === 200);
+[$s, $b] = $stu->call('POST', "/submissions/$sid/submit", ['code' => $good]);
+ok('submit scores only the automatic part', $s === 200 && $b['final_score'] === 60 && $b['pending_points'] === 40, $b);
+[$s] = $stu->call('POST', "/submissions/$sid/submit", ['code' => $good]);
+ok('second submit is refused', $s === 409);
+[$s, $b] = $prof->call('POST', "/submissions/$sid/review", ['rubric_scores' => [$ids[0] => 60, $ids[1] => 30], 'feedback' => '']);
+ok('review needs every criterion', $s === 400 && str_contains($b['error'], 'Style'), $b);
+[$s, $b] = $prof->call('POST', "/submissions/$sid/review", ['rubric_scores' => [$ids[0] => 60, $ids[1] => 25, $ids[2] => 99], 'feedback' => 'Nice']);
+ok('scores are clamped and totalled by the server', $s === 200 && $b['final_score'] === 95, $b);
+[, $b] = $stu->call('GET', "/submissions/$sid");
+ok('student sees each criterion score', $b['submission']['rubric_scores'] === [$ids[0] => 60, $ids[1] => 25, $ids[2] => 10] && $b['review']['feedback'] === 'Nice', $b['submission']['rubric_scores']);
+[, $full] = $prof->call('GET', "/challenges/$cid");
+$full['test_cases'][0]['input'] = "2 1\n";
+$full['test_cases'][] = ['input' => "0 0\n", 'expected_output' => '0'];
+[$s] = $prof->call('PUT', "/challenges/$cid", ['test_cases' => $full['test_cases']]);
+[, $b] = $prof->call('GET', "/submissions/$sid");
+ok('editing tests keeps recorded results', $s === 200 && count($b['test_results']) === 2, $b['test_results']);
+
+echo "Bulk approval, locks, sections\n";
+$csv = new Client('csv@wmsu.edu.ph');
+[$s, $b] = $csv->call('POST', "/challenges/$cid/submit", ['code' => $good]);
+[$s2, $b2] = $prof->call('POST', "/rooms/{$room['room_id']}/batch-approve", ['challenge_id' => $cid]);
+ok('all-pass work can be bulk approved', $s === 200 && $s2 === 200 && $b2['approved_count'] === 1, [$b, $b2]);
+[, $b] = $prof->call('POST', '/challenges', ['title' => 'Later', 'description' => 'Secret text', 'starts_at' => date('Y-m-d H:i:s', time() + 3600)] + $new);
+$later = $b['challenge']['challenge_id'];
+[, $b] = $stu->call('GET', "/challenges/$later");
+[$s] = $stu->call('POST', "/challenges/$later/run", ['code' => $good]);
+ok('a scheduled challenge stays sealed until it opens', $b['challenge']['locked'] === true && !str_contains(json_encode($b), 'Secret') && $s === 403, $b);
+[, $b] = $prof->call('POST', '/challenges', ['title' => 'Only 2B', 'target_section' => 'bscs 2b'] + $new);
+$only = $b['challenge']['challenge_id'];
+[$s] = $stu->call('POST', "/challenges/$only/submit", ['code' => $good]);
+[$s2] = $csv->call('GET', "/challenges/$only");
+ok('section targeting applies to submitting too', $s === 403 && $s2 === 200, [$s, $s2]);
+[, $export] = $prof->call('GET', "/rooms/{$room['room_id']}/challenges/export");
+[$s, $b] = $prof->call('POST', "/rooms/{$room['room_id']}/challenges/import", $export);
+ok('exported challenges can be imported back', $s === 201 && $b['imported'] === 3, $b);
+
+[$s] = $stu->call('PUT', '/settings', ['password' => 'Hijacked-123']);
+ok('password cannot change without the current one', $s === 400);
+$prof->call('PUT', "/rooms/{$room['room_id']}/archive", ['is_archived' => 1]);
+[$s] = (new Client('student2@wmsu.edu.ph'))->call('POST', '/rooms/join', ['join_code' => $room['join_code']]);
+ok('archived class cannot be joined', $s === 403);
+
+echo "\n$pass passed, $fail failed\n";
+exit($fail === 0 ? 0 : 1);

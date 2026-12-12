@@ -138,6 +138,7 @@ ensure_docker_and_db() {
     echo "[OK] Schema imported"
   fi
 
+  php scripts/migrate_phase10_institutions_posts.php
   php scripts/seed_default_admin.php >/dev/null
   php scripts/seed_demo_accounts.php >/dev/null
 }

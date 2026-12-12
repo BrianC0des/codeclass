@@ -77,13 +77,10 @@ function handle_auth_routes(string $method, string $path): bool
 
         $pdo = db();
 
-        // Resolve institution_id from email domain
-        $parts = explode('@', $email);
-        $domain = $parts[1] ?? '';
-        $instStmt = $pdo->prepare('SELECT id FROM institutions WHERE domain = ? LIMIT 1');
-        $instStmt->execute([$domain]);
-        $instRow = $instStmt->fetch();
-        $institutionId = $instRow ? (int)$instRow['id'] : 1;
+        $institutionId = resolve_institution_id($pdo, $email);
+        if ($institutionId === null) {
+            json_error('Your school is not registered in CodeRoom yet. Ask your administrator to add its email domain.');
+        }
 
         // Check for existing email or student_number
         $stmt = $pdo->prepare('SELECT user_id, email, student_number, is_verified FROM users WHERE email = ? OR student_number = ? LIMIT 2');
@@ -495,24 +492,15 @@ function handle_auth_routes(string $method, string $path): bool
             json_error('Last name is required');
         }
 
-        $newPassword = isset($body['password']) ? (string)$body['password'] : '';
-        if ($newPassword !== '') {
-            if (strlen($newPassword) < 8) {
-                json_error('New password must be at least 8 characters');
-            }
-            $hash = password_hash($newPassword, PASSWORD_DEFAULT);
-            $pdo->prepare('
-                UPDATE users
-                SET first_name = ?, last_name = ?, middle_name = ?, program = ?, year_level = ?, section = ?, password_hash = ?
-                WHERE user_id = ?
-            ')->execute([$firstName, $lastName, $middleName, $program, $yearLevel, $section, $hash, (int)$auth['user_id']]);
-        } else {
-            $pdo->prepare('
-                UPDATE users
-                SET first_name = ?, last_name = ?, middle_name = ?, program = ?, year_level = ?, section = ?
-                WHERE user_id = ?
-            ')->execute([$firstName, $lastName, $middleName, $program, $yearLevel, $section, (int)$auth['user_id']]);
+        // Changing a password must prove the current one: POST /api/change-password.
+        if (!empty($body['password'])) {
+            json_error('Use Change password and enter your current password.', 400);
         }
+        $pdo->prepare('
+            UPDATE users
+            SET first_name = ?, last_name = ?, middle_name = ?, program = ?, year_level = ?, section = ?
+            WHERE user_id = ?
+        ')->execute([$firstName, $lastName, $middleName, $program, $yearLevel, $section, (int)$auth['user_id']]);
 
         $stmt->execute([(int)$auth['user_id']]);
         $refreshed = $stmt->fetch();

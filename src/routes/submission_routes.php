@@ -5,17 +5,8 @@ require_once __DIR__ . '/../db.php';
 require_once __DIR__ . '/../response.php';
 require_once __DIR__ . '/../auth.php';
 require_once __DIR__ . '/../grader.php';
-
-function decode_challenge_rubrics_sub(?string $json): array
-{
-    if ($json !== null && trim($json) !== '') {
-        $decoded = json_decode($json, true);
-        if (is_array($decoded) && count($decoded) > 0) {
-            return $decoded;
-        }
-    }
-    return DEFAULT_CHALLENGE_RUBRIC;
-}
+require_once __DIR__ . '/../rubrics.php';
+require_once __DIR__ . '/../challenge_access.php';
 
 function handle_submission_routes(string $method, string $path): bool
 {
@@ -28,7 +19,7 @@ function handle_submission_routes(string $method, string $path): bool
 
         $submissionId = (int)($body['submission_id'] ?? 0);
         $eventType = trim((string)($body['event_type'] ?? ''));
-        $count = max(1, (int)($body['count'] ?? 1));
+        $count = max(1, min(100, (int)($body['count'] ?? 1)));
 
         $validEvents = ['tab_switch', 'window_blur', 'paste_attempt', 'copy_attempt', 'cut_attempt', 'right_click'];
         if ($submissionId <= 0 || !in_array($eventType, $validEvents, true)) {
@@ -37,7 +28,7 @@ function handle_submission_routes(string $method, string $path): bool
 
         // Verify the submission is visible to this account before accepting telemetry.
         if ($user['role'] === 'student') {
-            $check = $pdo->prepare('SELECT submission_id FROM submissions WHERE submission_id = ? AND student_id = ? LIMIT 1');
+            $check = $pdo->prepare('SELECT submission_id FROM submissions WHERE submission_id = ? AND student_id = ? AND status = "in_progress" LIMIT 1');
             $check->execute([$submissionId, $user['user_id']]);
             if (!$check->fetch()) {
                 json_error('Forbidden', 403);
@@ -83,7 +74,10 @@ function handle_submission_routes(string $method, string $path): bool
             json_error('This challenge has already been submitted', 400);
         }
 
-        $update = $pdo->prepare('UPDATE submissions SET code = ? WHERE submission_id = ?');
+        if (strlen($code) > GRADER_MAX_CODE_BYTES) {
+            json_error('Source code is too large (limit 64 KB).');
+        }
+        $update = $pdo->prepare('UPDATE submissions SET code = ? WHERE submission_id = ? AND status = "in_progress"');
         $update->execute([$code, $submissionId]);
 
         json_response(['success' => true]);
@@ -100,164 +94,84 @@ function handle_submission_routes(string $method, string $path): bool
         $code = (string)($body['code'] ?? '');
 
         if ($isSubSubmit) {
-            $submissionId = (int)$mSub[1];
-            $stmt = $pdo->prepare('
-                SELECT s.submission_id, s.status, s.challenge_id, c.language, c.deadline, c.rubrics_json
-                FROM submissions s
-                JOIN challenges c ON s.challenge_id = c.challenge_id
-                WHERE s.submission_id = ? AND s.student_id = ?
-                LIMIT 1
-            ');
-            $stmt->execute([$submissionId, $user['user_id']]);
-            $sub = $stmt->fetch();
+            $own = $pdo->prepare('SELECT challenge_id FROM submissions WHERE submission_id = ? AND student_id = ?');
+            $own->execute([(int)$mSub[1], $user['user_id']]);
+            $challengeId = (int)$own->fetchColumn();
+            if ($challengeId === 0) {
+                json_error('Submission not found', 404);
+            }
         } else {
             $challengeId = (int)$mChal[1];
-            $stmt = $pdo->prepare('
-                SELECT s.submission_id, s.status, s.challenge_id, c.room_id, c.language, c.deadline, c.rubrics_json
-                FROM challenges c
-                LEFT JOIN submissions s ON c.challenge_id = s.challenge_id AND s.student_id = ?
-                WHERE c.challenge_id = ?
-                LIMIT 1
-            ');
-            $stmt->execute([$user['user_id'], $challengeId]);
-            $sub = $stmt->fetch();
-            if (!$sub) {
-                json_error('Challenge not found', 404);
-            }
-
-            // Verify student is enrolled in the room
-            $enr = $pdo->prepare('SELECT e.enrollment_id FROM enrollments e JOIN rooms r ON r.room_id = e.room_id WHERE e.room_id = ? AND e.student_id = ? AND r.institution_id = ? LIMIT 1');
-            $enr->execute([(int)$sub['room_id'], $user['user_id'], (int)($user['institution_id'] ?? 0)]);
-            if (!$enr->fetch()) {
-                json_error('You must join this room before submitting solutions', 403);
-            }
-
-            if (empty($sub['submission_id'])) {
-                // Insert in_progress submission if not existing
-                $insSub = $pdo->prepare('INSERT INTO submissions (challenge_id, student_id, code, status) VALUES (?, ?, ?, "in_progress")');
-                $insSub->execute([$challengeId, $user['user_id'], $code]);
-                $sub['submission_id'] = (int)$pdo->lastInsertId();
-                $sub['status'] = 'in_progress';
-                $sub['challenge_id'] = $challengeId;
-            }
-            $submissionId = (int)($sub['submission_id'] ?? 0);
+        }
+        $challenge = challenge_for_user($pdo, $user, $challengeId);
+        require_unlocked($challenge);
+        if (trim($code) === '') {
+            json_error('Write your solution before submitting.');
+        }
+        if (strlen($code) > GRADER_MAX_CODE_BYTES) {
+            json_error('Source code is too large (limit 64 KB).');
         }
 
-        if (!$sub || $submissionId <= 0) {
-            json_error('Submission not found', 404);
-        }
-
+        $lock = begin_code_run($user); // also makes a double click submit once
+        $pdo->prepare('INSERT IGNORE INTO submissions (challenge_id, student_id, code, status) VALUES (?, ?, ?, "in_progress")')
+            ->execute([$challengeId, $user['user_id'], $code]);
+        $stmt = $pdo->prepare('SELECT submission_id, status FROM submissions WHERE challenge_id = ? AND student_id = ?');
+        $stmt->execute([$challengeId, $user['user_id']]);
+        $sub = $stmt->fetch();
+        $submissionId = (int)$sub['submission_id'];
         if ($sub['status'] !== 'in_progress') {
-            json_error('This challenge has already been submitted (one attempt allowed)', 400);
+            json_error('You already submitted this challenge.', 409);
         }
+        // Save first: whatever happens to the grader, the student's work is kept.
+        $pdo->prepare('UPDATE submissions SET code = ? WHERE submission_id = ?')->execute([$code, $submissionId]);
+        $submittedAt = date('Y-m-d H:i:s');
 
-        // Fetch all test cases (visible + hidden)
-        $tcStmt = $pdo->prepare('
-            SELECT test_case_id, input, expected_output, is_hidden
-            FROM test_cases
-            WHERE challenge_id = ?
-            ORDER BY test_case_id ASC
-        ');
-        $tcStmt->execute([(int)$sub['challenge_id']]);
+        $tcStmt = $pdo->prepare('SELECT test_case_id, input, expected_output FROM test_cases WHERE challenge_id = ? ORDER BY test_case_id');
+        $tcStmt->execute([$challengeId]);
         $testCases = $tcStmt->fetchAll();
 
-        // Run Docker Sandbox Grader with anti-hardcode static analysis
-        $gradeResult = grade_submission($sub['language'], $code, $testCases);
-
-        $passedCount = (int)($gradeResult['passed_count'] ?? 0);
-        $totalCount  = count($testCases);
-        $passRatio   = $totalCount > 0 ? ($passedCount / $totalCount) : 0.0;
-
-        // PHASE 7: Rubrics grading
-        $rubrics = decode_challenge_rubrics_sub($sub['rubrics_json'] ?? null);
-        $rubricScores = [];
-        $calculatedScore = 0;
-
-        foreach ($rubrics as $criterion) {
-            $critId = (string)($criterion['id'] ?? 'criterion');
-            $maxPts = (int)($criterion['max_points'] ?? 25);
-            $isAuto = !empty($criterion['is_auto']);
-
-            if ($isAuto) {
-                $score = (int)round($maxPts * $passRatio);
-                $rubricScores[$critId] = $score;
-                $calculatedScore += $score;
-            } else {
-                $rubricScores[$critId] = 0; // Awaiting professor review
-            }
+        $grade = grade_submission($challenge['language'], $code, $testCases);
+        if ($grade['status'] === 'error') {
+            // A grader outage must not cost the student their only attempt.
+            json_error($grade['error_message'], 503);
         }
 
-        $finalScore = max(0, min(100, $calculatedScore));
-        $status = 'graded';
-        $rubricScoresJson = json_encode($rubricScores, JSON_UNESCAPED_SLASHES);
+        $ratio = $testCases !== [] ? $grade['passed_count'] / count($testCases) : 0.0;
+        $scores = rubric_auto_scores($challenge['rubrics'], $ratio);
+        $finalScore = min(100, array_sum($scores));
 
         $pdo->beginTransaction();
         try {
-            $updateSub = $pdo->prepare('
+            $pdo->prepare('
                 UPDATE submissions
-                SET code = ?, status = ?, final_score = ?, rubric_scores_json = ?, submitted_at = NOW()
+                SET status = "graded", final_score = ?, rubric_scores_json = ?, compile_error = ?, submitted_at = ?
                 WHERE submission_id = ?
-            ');
-            $updateSub->execute([$code, $status, $finalScore, $rubricScoresJson, $submissionId]);
-
-            // Clear any prior test results and insert new
-            $delOld = $pdo->prepare('DELETE FROM test_results WHERE submission_id = ?');
-            $delOld->execute([$submissionId]);
-
-            $insRes = $pdo->prepare('
-                INSERT INTO test_results (submission_id, test_case_id, passed)
-                VALUES (?, ?, ?)
-            ');
-
-            $results = $gradeResult['results'] ?? [];
-            foreach ($testCases as $idx => $tc) {
-                $passed = !empty($results[$idx]['passed']) ? 1 : 0;
-                $insRes->execute([$submissionId, (int)$tc['test_case_id'], $passed]);
-            }
-
-            $pdo->commit();
-
-            // Mask hidden test cases in response returned to student
-            $maskedResults = [];
-            $hiddenCount = 1;
-            foreach ($results as $idx => $r) {
-                $tc = $testCases[$idx] ?? null;
-                $isHidden = $tc && (int)($tc['is_hidden'] ?? 0) === 1;
-                if ($isHidden) {
-                    $tcPassed = !empty($r['passed']);
-                    $maskedResults[] = [
-                        'test_index'      => $idx + 1,
-                        'is_hidden'       => 1,
-                        'passed'          => $tcPassed,
-                        'status'          => $tcPassed ? 'passed' : 'wrong_answer',
-                        'label'           => "Hidden Test Case #{$hiddenCount}",
-                        'input'           => '[Hidden Test Case]',
-                        'expected_output' => '[Hidden Test Case]',
-                        'actual_output'   => $tcPassed ? '[Hidden Test Case Passed]' : '[Hidden Test Case Failed]',
-                        'stderr'          => '',
-                        'exit_code'       => $tcPassed ? 0 : 1,
-                    ];
-                    $hiddenCount++;
-                } else {
-                    $r['is_hidden'] = 0;
-                    $r['label'] = 'Sample Test Case';
-                    $maskedResults[] = $r;
-                }
-            }
-            $gradeResult['results'] = $maskedResults;
-
-            json_response([
-                'success'       => true,
-                'final_score'   => $finalScore,
-                'status'        => $status,
-                'rubric_scores' => $rubricScores,
-                'results'       => $gradeResult,
+            ')->execute([
+                $finalScore,
+                json_encode($scores, JSON_FORCE_OBJECT),
+                $grade['status'] === 'compile_error' ? $grade['error_message'] : null,
+                $submittedAt,
+                $submissionId,
             ]);
-            return true;
+            $pdo->prepare('DELETE FROM test_results WHERE submission_id = ?')->execute([$submissionId]);
+            $insRes = $pdo->prepare('INSERT INTO test_results (submission_id, test_case_id, passed) VALUES (?, ?, ?)');
+            foreach ($testCases as $i => $tc) {
+                $insRes->execute([$submissionId, (int)$tc['test_case_id'], !empty($grade['results'][$i]['passed']) ? 1 : 0]);
+            }
+            $pdo->commit();
         } catch (Throwable $e) {
             $pdo->rollBack();
-            json_error('Failed to save graded submission: ' . $e->getMessage(), 500);
+            throw $e;
         }
+        fclose($lock);
+        json_response([
+            'submission_id'  => $submissionId,
+            'status'         => 'graded',
+            'final_score'    => $finalScore,
+            'pending_points' => rubric_pending_points($challenge['rubrics'], 'graded'),
+            'passed'         => $grade['passed_count'],
+            'total'          => count($testCases),
+        ]);
     }
 
     // POST /api/submissions/:id/grade OR POST /api/submissions/:id/review (PHASE 7: Professor rubric evaluation)
@@ -271,7 +185,7 @@ function handle_submission_routes(string $method, string $path): bool
 
         // Verify professor ownership
         $stmt = $pdo->prepare('
-            SELECT s.submission_id, s.final_score, s.rubric_scores_json, r.created_by, r.institution_id, c.rubrics_json
+            SELECT s.submission_id, s.status, s.final_score, s.rubric_scores_json, r.created_by, r.institution_id, c.rubrics_json
             FROM submissions s
             JOIN challenges c ON s.challenge_id = c.challenge_id
             JOIN rooms r ON c.room_id = r.room_id
@@ -290,18 +204,19 @@ function handle_submission_routes(string $method, string $path): bool
         }
 
         $feedback = trim((string)($body['feedback'] ?? ''));
-        $rubricScores = $body['rubric_scores'] ?? null;
-        $scoreInput = $body['score'] ?? $body['final_score'] ?? null;
-
-        if (is_array($rubricScores)) {
-            $rubricScoresJson = json_encode($rubricScores, JSON_UNESCAPED_SLASHES);
-            $finalScore = $scoreInput !== null ? (int)$scoreInput : array_sum($rubricScores);
-        } else {
-            $rubricScoresJson = $sub['rubric_scores_json'];
-            $finalScore = $scoreInput !== null ? (int)$scoreInput : (int)$sub['final_score'];
+        if ($sub['status'] === 'in_progress') {
+            json_error('This student has not submitted yet.', 409);
         }
 
-        $finalScore = max(0, min(100, $finalScore));
+        // The total always comes from the criteria, so the score and its breakdown cannot disagree.
+        $rubrics = rubric_decode($sub['rubrics_json']);
+        $rubricScores = rubric_clean_scores($rubrics, $body['rubric_scores'] ?? null);
+        $missing = array_filter($rubrics, static fn ($c) => !isset($rubricScores[$c['id']]));
+        if ($missing !== []) {
+            json_error('Score every criterion first. Missing: ' . implode(', ', array_column($missing, 'criterion')) . '.');
+        }
+        $finalScore = min(100, array_sum($rubricScores));
+        $rubricScoresJson = json_encode($rubricScores, JSON_FORCE_OBJECT);
 
         $pdo->beginTransaction();
         try {
@@ -324,7 +239,7 @@ function handle_submission_routes(string $method, string $path): bool
                 'success'       => true,
                 'submission_id' => $submissionId,
                 'final_score'   => $finalScore,
-                'rubric_scores' => is_array($rubricScores) ? $rubricScores : json_decode((string)$rubricScoresJson, true),
+                'rubric_scores' => $rubricScores,
                 'feedback'      => $feedback,
             ]);
             return true;
@@ -348,7 +263,13 @@ function handle_submission_routes(string $method, string $path): bool
                 s.status,
                 s.final_score,
                 s.rubric_scores_json,
+                s.compile_error,
                 s.submitted_at,
+                c.deadline,
+                c.room_id,
+                r.name AS room_name,
+                r.section AS room_section,
+                u.student_number,
                 c.title AS challenge_title,
                 c.language,
                 c.rubrics_json,
@@ -428,8 +349,11 @@ function handle_submission_routes(string $method, string $path): bool
         $revStmt->execute([$submissionId]);
         $review = $revStmt->fetch() ?: null;
 
-        $sub['rubric_scores'] = json_decode((string)($sub['rubric_scores_json'] ?? '{}'), true) ?: [];
-        $rubrics = decode_challenge_rubrics_sub($sub['rubrics_json'] ?? null);
+        $rubrics = rubric_decode($sub['rubrics_json']);
+        $sub['rubric_scores'] = (object)rubric_clean_scores($rubrics, json_decode((string)$sub['rubric_scores_json'], true));
+        $sub['pending_points'] = rubric_pending_points($rubrics, $sub['status']);
+        $sub['is_late'] = $sub['submitted_at'] !== null && $sub['submitted_at'] > $sub['deadline'];
+        unset($sub['rubrics_json'], $sub['rubric_scores_json']);
 
         json_response([
             'submission'   => $sub,
@@ -470,7 +394,10 @@ function handle_submission_routes(string $method, string $path): bool
                 r.section,
                 s.submitted_at,
                 s.status,
-                s.final_score
+                s.final_score,
+                (s.submitted_at > c.deadline) AS is_late,
+                (SELECT COUNT(*) FROM test_results tr WHERE tr.submission_id = s.submission_id) AS total_count,
+                (SELECT COALESCE(SUM(tr.passed), 0) FROM test_results tr WHERE tr.submission_id = s.submission_id) AS passed_count
             FROM submissions s
             JOIN challenges c ON s.challenge_id = c.challenge_id
             JOIN rooms r ON c.room_id = r.room_id

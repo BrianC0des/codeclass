@@ -313,8 +313,6 @@ function handle_admin_routes(string $method, string $path): bool
         $yearLevel = trim($body['year_level'] ?? '') ?: null;
         $section = trim($body['section'] ?? '') ?: null;
         $program = trim($body['program'] ?? '') ?: 'BSCS';
-        $institutionId = max(1, (int)($body['institution_id'] ?? 1));
-
         $validPrograms = ['BSCS', 'BSIT', 'ACT-AD', 'ACT-NT'];
         if (!in_array($program, $validPrograms, true)) {
             $program = 'BSCS';
@@ -330,6 +328,11 @@ function handle_admin_routes(string $method, string $path): bool
 
         if (strlen($password) < 8) {
             json_error('Password must be at least 8 characters long');
+        }
+
+        $institutionId = institution_for_account($pdo, $email, $body['institution_id'] ?? null);
+        if ($institutionId === null) {
+            json_error('No registered school matches this email domain. Add the school first or choose one.');
         }
 
         $check = $pdo->prepare('SELECT user_id FROM users WHERE email = ? LIMIT 1');
@@ -388,7 +391,10 @@ function handle_admin_routes(string $method, string $path): bool
         $yearLevel = isset($body['year_level']) ? (trim($body['year_level']) ?: null) : $user['year_level'];
         $section = isset($body['section']) ? (trim($body['section']) ?: null) : $user['section'];
         $program = trim($body['program'] ?? $user['program'] ?? 'BSCS');
-        $institutionId = isset($body['institution_id']) ? max(1, (int)$body['institution_id']) : (int)($user['institution_id'] ?? 1);
+        $institutionId = institution_for_account($pdo, $email, $body['institution_id'] ?? $user['institution_id']);
+        if ($institutionId === null) {
+            json_error('No registered school matches this email domain. Add the school first or choose one.');
+        }
         $isVerified = isset($body['is_verified']) ? (!empty($body['is_verified']) ? 1 : 0) : (int)$user['is_verified'];
 
         $validPrograms = ['BSCS', 'BSIT', 'ACT-AD', 'ACT-NT'];
@@ -452,9 +458,9 @@ function handle_admin_routes(string $method, string $path): bool
                 $yearLevel = trim($u['year_level'] ?? '') ?: '1st Year';
                 $section = trim($u['section'] ?? '') ?: 'BSCS 1A';
                 $password = (string)($u['password'] ?? 'password123');
-                $institutionId = max(1, (int)($u['institution_id'] ?? 1));
+                $institutionId = institution_for_account($pdo, $email, $u['institution_id'] ?? null);
 
-                if ($firstName === '' || $lastName === '' || $email === '') {
+                if ($firstName === '' || $lastName === '' || $email === '' || $institutionId === null) {
                     continue; // Skip malformed record
                 }
 
