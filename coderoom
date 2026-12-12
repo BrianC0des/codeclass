@@ -13,6 +13,11 @@ REQUIRED_IMAGES=(
 
 DNSMASQ_PID=""
 NM_UNMANAGED_IFACE=""
+SWITCH_IFACE=""
+SWITCH_IP=""
+SWITCH_PORT=""
+SWITCH_OLD_IPS=()
+SWITCH_FIREWALL=""
 
 cleanup_switch() {
   if [[ -n "$DNSMASQ_PID" ]]; then
@@ -20,6 +25,22 @@ cleanup_switch() {
     echo "[..] Stopping switch DHCP server (dnsmasq)..."
     sudo kill "$DNSMASQ_PID" 2>/dev/null || true
     DNSMASQ_PID=""
+  fi
+  if [[ -n "$SWITCH_IFACE" ]]; then
+    echo "[..] Putting $SWITCH_IFACE back as it was..."
+    case "$SWITCH_FIREWALL" in
+      ufw)
+        sudo ufw delete allow in on "$SWITCH_IFACE" to any port "$SWITCH_PORT" proto tcp >/dev/null 2>&1 || true
+        sudo ufw delete allow in on "$SWITCH_IFACE" to any port 67 proto udp >/dev/null 2>&1 || true ;;
+      firewalld)
+        sudo firewall-cmd --zone=trusted --remove-interface="$SWITCH_IFACE" >/dev/null 2>&1 || true ;;
+    esac
+    sudo ip addr del "$SWITCH_IP" dev "$SWITCH_IFACE" 2>/dev/null || true
+    local old
+    for old in "${SWITCH_OLD_IPS[@]}"; do
+      sudo ip addr add "$old" brd + dev "$SWITCH_IFACE" 2>/dev/null || true
+    done
+    SWITCH_IFACE=""
   fi
   if [[ -n "$NM_UNMANAGED_IFACE" ]] && command -v nmcli >/dev/null 2>&1; then
     sudo nmcli device set "$NM_UNMANAGED_IFACE" managed yes 2>/dev/null || true
@@ -156,8 +177,26 @@ setup_switch_network() {
     exit 1
   fi
 
+  if [[ ! "$ip_cidr" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/24$ ]]; then
+    echo "[FAIL] --switch-ip must look like 192.168.10.1/24 (only /24 networks are supported)."
+    exit 2
+  fi
+
+  # Handing out addresses on the network that brings the internet would break it for everyone there.
+  if ip -4 route show default 2>/dev/null | grep -qw "dev $iface"; then
+    echo "[FAIL] $iface is this computer's internet connection, so it cannot also serve a switch."
+    echo "       Unplug it from the router, or pass the network card that is plugged into the switch."
+    exit 1
+  fi
+
   echo "[..] Configuring switch interface $iface as $ip_cidr..."
-  trap cleanup_switch EXIT INT TERM
+  mapfile -t SWITCH_OLD_IPS < <(ip -4 -o addr show dev "$iface" | awk '{print $4}' | grep -vxF "$ip_cidr" || true)
+  SWITCH_IFACE="$iface"
+  SWITCH_IP="$ip_cidr"
+  SWITCH_PORT="$port"
+  trap cleanup_switch EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
 
   if command -v nmcli >/dev/null 2>&1 && nmcli -t -f DEVICE,STATE device status 2>/dev/null | grep -q "^${iface}:"; then
     if ! nmcli -t -f DEVICE,STATE device status 2>/dev/null | grep -q "^${iface}:unmanaged"; then
@@ -170,20 +209,24 @@ setup_switch_network() {
   sudo ip addr add "$ip_cidr" brd + dev "$iface"
 
   if command -v ufw >/dev/null 2>&1 && sudo ufw status 2>/dev/null | grep -q "Status: active"; then
-    sudo ufw allow in on "$iface" >/dev/null 2>&1 || true
-    sudo ufw allow "${port}/tcp" >/dev/null 2>&1 || true
-    sudo ufw allow 67/udp >/dev/null 2>&1 || true
+    # Only on the switch side, and removed again when the server stops.
+    sudo ufw allow in on "$iface" to any port "$port" proto tcp >/dev/null 2>&1 || true
+    sudo ufw allow in on "$iface" to any port 67 proto udp >/dev/null 2>&1 || true
+    SWITCH_FIREWALL="ufw"
     echo "[OK] Opened TCP port $port and DHCP on $iface in ufw"
   elif command -v firewall-cmd >/dev/null 2>&1 && sudo firewall-cmd --state >/dev/null 2>&1; then
     sudo firewall-cmd --zone=trusted --add-interface="$iface" >/dev/null 2>&1 || true
-    sudo firewall-cmd --add-port="${port}/tcp" >/dev/null 2>&1 || true
-    sudo firewall-cmd --add-service=dhcp >/dev/null 2>&1 || true
+    SWITCH_FIREWALL="firewalld"
     echo "[OK] Configured firewall rules in firewalld for $iface"
   fi
 
   if command -v dnsmasq >/dev/null 2>&1; then
     echo "[..] Starting DHCP server (dnsmasq) on $iface (${prefix}.50 - ${prefix}.150)..."
+    local log="$ROOT_DIR/storage/dnsmasq.log"
+    mkdir -p "$ROOT_DIR/storage"
+    # Ignore the system's own dnsmasq settings; they can clash with this one.
     sudo dnsmasq \
+      --conf-file=/dev/null \
       --port=0 \
       --no-daemon \
       --interface="$iface" \
@@ -191,12 +234,12 @@ setup_switch_network() {
       --dhcp-range="${prefix}.50,${prefix}.150,255.255.255.0,12h" \
       --dhcp-option=3 \
       --dhcp-option=6 \
-      --pid-file=/tmp/coderoom-dnsmasq.pid \
-      >/tmp/coderoom-dnsmasq.log 2>&1 &
+      --pid-file= \
+      >"$log" 2>&1 &
     DNSMASQ_PID=$!
     sleep 1
     if ! kill -0 "$DNSMASQ_PID" 2>/dev/null; then
-      echo "[WARN] dnsmasq failed to start (check /tmp/coderoom-dnsmasq.log). Static IPs will still work."
+      echo "[WARN] dnsmasq failed to start (check storage/dnsmasq.log). Static IPs will still work."
       DNSMASQ_PID=""
     else
       echo "[OK] Switch DHCP active — student PCs get IPs automatically"
@@ -232,6 +275,8 @@ cmd_start() {
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      --port|--workers|--switch|--switch-ip)
+        if [[ $# -lt 2 || "$2" == --* ]]; then echo "$1 needs a value. See ./coderoom help."; exit 2; fi ;;&
       --port)      port="$2"; shift 2 ;;
       --workers)   workers="$2"; shift 2 ;;
       --switch)    switch_iface="$2"; shift 2 ;;

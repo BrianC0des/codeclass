@@ -78,6 +78,12 @@ else
   fail "docker not found"
 fi
 
+if command -v dnsmasq >/dev/null 2>&1; then
+  ok "dnsmasq installed (needed for --switch)"
+else
+  warn "dnsmasq not installed: with --switch, student PCs would need addresses typed in by hand"
+fi
+
 # 5. Network interfaces (LAN IP)
 echo
 echo "=== Detected LAN IPv4 Addresses ==="
