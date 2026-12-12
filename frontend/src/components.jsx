@@ -1,5 +1,4 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import {
   LayoutGrid,
   Box,
@@ -45,7 +44,16 @@ import {
   CreditCard,
   RefreshCw,
   Activity,
+  ArrowLeft,
+  Square,
+  Sun,
+  Moon,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
+
+// A screen with unsaved work sets `message`; navigation asks before leaving while it is set.
+export const leaveGuard = { message: '' };
 
 export const LANGUAGES = ['C++', 'Python', 'Java'];
 
@@ -61,6 +69,20 @@ export function fmtDate(value) {
   if (Number.isNaN(d.getTime())) return String(value);
   return d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 }
+
+const toDate = (value) => new Date(String(value).replace(' ', 'T'));
+
+// "in 3 hours", "2 days ago"; `now` lets the workspace use the server's clock
+export function fromNow(value, now = Date.now()) {
+  const mins = Math.round((toDate(value).getTime() - now) / 60000);
+  const abs = Math.abs(mins);
+  // Round down: "in 1 day" must never mean less than a day.
+  const [n, unit] = abs < 60 ? [abs, 'minute'] : abs < 60 * 48 ? [Math.floor(abs / 60), 'hour'] : [Math.floor(abs / 1440), 'day'];
+  const text = `${n} ${unit}${n === 1 ? '' : 's'}`;
+  return mins >= 0 ? `in ${text}` : `${text} ago`;
+}
+
+export const isPast = (value, now = Date.now()) => !!value && toDate(value).getTime() < now;
 
 // <input type="datetime-local"> value -> MySQL DATETIME
 export function toMysqlDate(local) {
@@ -118,6 +140,12 @@ const LUCIDE_ICONS = {
   creditCard: CreditCard,
   refresh: RefreshCw,
   activity: Activity,
+  back: ArrowLeft,
+  stop: Square,
+  sun: Sun,
+  moon: Moon,
+  edit: Pencil,
+  trash: Trash2,
 };
 
 export function Icon({ name, size = 18 }) {
@@ -179,7 +207,6 @@ export function Loading({ text = 'Loading…' }) {
 export function Empty({ title, children }) {
   return (
     <div className="empty-state">
-      <div className="empty-icon"><Icon name="file" /></div>
       <h3>{title}</h3>
       {children && <p>{children}</p>}
     </div>
@@ -188,52 +215,19 @@ export function Empty({ title, children }) {
 
 export function Alert({ kind = 'error', children }) {
   if (!children) return null;
-  return <div className={`form-alert ${kind}`}>{children}</div>;
+  return <div className={`form-alert ${kind}`} role={kind === 'error' ? 'alert' : 'status'}>{children}</div>;
 }
 
 export function Badge({ children, tone = '' }) {
   return <span className={`badge ${tone}`}>{children}</span>;
 }
 
-// Wide search input with clear (X) button and a right-aligned confirm button.
-export function SearchBar({ value, onChange, onSearch, placeholder = 'Search…' }) {
-  const submit = (e) => {
-    e.preventDefault();
-    onSearch?.(value);
-  };
-  return (
-    <form className="search-bar" role="search" onSubmit={submit}>
-      <Icon name="search" size={16} />
-      <input
-        type="text"
-        value={value}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        onChange={(e) => onChange?.(e.target.value)}
-      />
-      {value ? (
-        <button
-          type="button"
-          className="search-bar-clear"
-          aria-label="Clear search"
-          onClick={() => { onChange?.(''); onSearch?.(''); }}
-        >
-          <Icon name="x" size={14} />
-        </button>
-      ) : null}
-      <button type="submit" className="search-bar-submit">
-        <Icon name="search" size={14} /> Search
-      </button>
-    </form>
-  );
-}
-
 export function StatusBadge({ status }) {
   const map = {
-    in_progress: ['In progress', 'amber'],
+    in_progress: ['In progress', 'blue'],
     submitted: ['Submitted', 'blue'],
-    graded: ['Auto-graded', 'blue'],
-    reviewed: ['Reviewed', 'green'],
+    graded: ['Waiting for review', 'amber'],
+    reviewed: ['Graded', 'green'],
     not_started: ['Not started', ''],
   };
   const [label, tone] = map[status] || [status || 'Not started', ''];
@@ -242,17 +236,14 @@ export function StatusBadge({ status }) {
 
 export function Field({ label, hint, error, optional, children }) {
   return (
-    <div className="field">
+    <label className="field">
       {label && (
-        <span>
-          <span style={{ fontWeight: 600, fontSize: 13, color: '#343c4c' }}>{label}</span>
-          {optional && <small>Optional</small>}
-        </span>
+        <span>{label}{optional && <small>Optional</small>}</span>
       )}
       {children}
-      {hint && !error && <small style={{ display: 'block', marginTop: 4, color: '#7b8394', fontSize: 12 }}>{hint}</small>}
+      {hint && !error && <small>{hint}</small>}
       {error && <em>{error}</em>}
-    </div>
+    </label>
   );
 }
 
@@ -263,21 +254,14 @@ export function Modal({ title, subtitle, onClose, children, wide }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   return (
-    <motion.div
+    <div
       className="modal-backdrop"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.16 }}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <motion.div
+      <div
         className={`modal${wide ? ' wide' : ''}`}
         role="dialog"
         aria-modal="true"
-        initial={{ opacity: 0, y: 10, scale: 0.98 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.18, ease: 'easeOut' }}
       >
         <div className="modal-head">
           <div>
@@ -287,8 +271,8 @@ export function Modal({ title, subtitle, onClose, children, wide }) {
           <button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="x" size={16} /></button>
         </div>
         <div className="modal-form">{children}</div>
-      </motion.div>
-    </motion.div>
+      </div>
+    </div>
   );
 }
 
@@ -334,33 +318,19 @@ export function ConfirmProvider({ children }) {
         <Modal title={req.title || 'Are you sure?'} onClose={() => close(false)}>
           <p className="confirm-message">{req.message}</p>
           {req.withReason && (
-            <div style={{ marginTop: 14 }}>
-              <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6, color: 'var(--ink)' }}>
-                {req.reasonLabel || 'Reason for deletion'}
-                <span style={{ fontWeight: 400, color: 'var(--muted)', fontSize: 12, marginLeft: 6 }}>(for audit record)</span>
-              </label>
+            <label className="field" style={{ marginTop: 14 }}>
+              <span>{req.reasonLabel || 'Reason'}<small>Kept in the admin log</small></span>
               <textarea
                 className="confirm-reason-input"
                 rows={3}
-                style={{
-                  width: '100%',
-                  padding: '9px 12px',
-                  border: '1px solid var(--line)',
-                  borderRadius: 8,
-                  fontSize: 13,
-                  fontFamily: 'inherit',
-                  resize: 'vertical',
-                  boxSizing: 'border-box',
-                  outline: 'none',
-                }}
-                placeholder={req.reasonPlaceholder || 'Provide reason for deleting this class (e.g. End of term, merged section, mistaken creation)...'}
+                placeholder={req.reasonPlaceholder || ''}
                 value={reasonText}
                 onChange={(e) => setReasonText(e.target.value)}
                 autoFocus
               />
-            </div>
+            </label>
           )}
-          <div className="form-actions confirm-actions" style={{ margin: '20px -22px 0', borderTop: '1px solid var(--line)' }}>
+          <div className="form-actions">
             <button type="button" className="btn btn-secondary" autoFocus={danger && !req.withReason} onClick={() => close(false)}>
               {req.cancelLabel || 'Cancel'}
             </button>
@@ -465,11 +435,10 @@ export function Paginated({ items, pageSize = 10, children }) {
   );
 }
 
-export function PageHead({ title, eyebrow, subtitle, children }) {
+export function PageHead({ title, subtitle, children }) {
   return (
     <div className="page-head">
-      <div className="page-head-text">
-        {eyebrow && <p className="eyebrow">{eyebrow}</p>}
+      <div>
         <h1>{title}</h1>
         {subtitle && <p className="page-description">{subtitle}</p>}
       </div>
@@ -478,23 +447,43 @@ export function PageHead({ title, eyebrow, subtitle, children }) {
   );
 }
 
-export function Stat({ label, value, subtext, icon, tone }) {
+// A plain row of figures: [[label, value], ...]
+export function Figures({ items }) {
   return (
-    <motion.div
-      className="stat-card"
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2, ease: 'easeOut' }}
-      whileHover={{ y: -2, transition: { duration: 0.14 } }}
-    >
-      {icon && <div className={`stat-icon${tone ? ` ${tone}` : ''}`}><Icon name={icon} /></div>}
-      <div>
-        <p className="stat-label">{label}</p>
-        <strong>{value ?? '—'}</strong>
-        {subtext && <p className="stat-detail">{subtext}</p>}
-      </div>
-    </motion.div>
+    <dl className="figures">
+      {items.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value ?? '—'}</dd></div>)}
+    </dl>
   );
+}
+
+// Copies a class code and says so.
+export function CopyCode({ code }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    await copyText(code);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
+  };
+  return (
+    <button type="button" className="copy-code" onClick={copy} aria-label={`Copy class code ${code}`}>
+      <span className="join-code">{code}</span>
+      <small className="muted" aria-live="polite">{copied ? 'Copied' : 'Copy'}</small>
+    </button>
+  );
+}
+
+// The Clipboard API needs HTTPS; lab PCs reach the server over plain HTTP, so keep the fallback.
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
 }
 
 export function RowMenu({ items = [], icon = 'dots', className = '' }) {
@@ -526,14 +515,10 @@ export function RowMenu({ items = [], icon = 'dots', className = '' }) {
       >
         <Icon name={icon} size={18} />
       </button>
-      <AnimatePresence>
+      
         {open && (
-          <motion.div
+          <div
             className="menu"
-            initial={{ opacity: 0, y: -4, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -4, scale: 0.97 }}
-            transition={{ duration: 0.12 }}
             onClick={(e) => e.stopPropagation()}
           >
             {items.map((it) => (
@@ -551,9 +536,9 @@ export function RowMenu({ items = [], icon = 'dots', className = '' }) {
                 <span>{it.label}</span>
               </button>
             ))}
-          </motion.div>
+          </div>
         )}
-      </AnimatePresence>
+      
     </div>
   );
 }
@@ -562,14 +547,17 @@ export function RowMenu({ items = [], icon = 'dots', className = '' }) {
 export function useLoad(fn, deps = []) {
   const [state, setState] = useState({ data: null, error: '', loading: true });
   const [tick, setTick] = useState(0);
+  const silent = useRef(false); // reload() keeps the current content on screen
   useEffect(() => {
     let alive = true;
-    setState((s) => ({ ...s, loading: true, error: '' }));
+    const quiet = silent.current;
+    silent.current = false;
+    setState((s) => ({ ...s, loading: s.data === null || !quiet, error: '' }));
     fn()
       .then((data) => alive && setState({ data, error: '', loading: false }))
       .catch((e) => alive && setState({ data: null, error: e.message, loading: false }));
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick]);
-  return { ...state, reload: () => setTick((t) => t + 1) };
+  return { ...state, reload: () => { silent.current = true; setTick((t) => t + 1); } };
 }

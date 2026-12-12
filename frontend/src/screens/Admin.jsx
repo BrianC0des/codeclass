@@ -1,456 +1,128 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { api } from '../api.js';
 import { useConfirm, Paginated,
-  Alert, Badge, Empty, Field, Icon, Loading, Modal, PageHead, PasswordInput, RowMenu, Stat, fullName, useLoad,
+  Alert, Badge, Empty, Field, Figures, Icon, Loading, Modal, PageHead, PasswordInput, RowMenu, fmtDate, fullName, useLoad,
 } from '../components.jsx';
 import { exportToCsv, exportToJson, parseCsvText } from '../utils/exportImport.js';
-import { SubscriptionModal } from '../components/SubscriptionModal.jsx';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PROGRAMS = ['BSCS', 'BSIT', 'ACT-AD', 'ACT-NT'];
 const YEAR_LEVELS = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
 const list = (x, key) => (Array.isArray(x) ? x : x?.[key] || []);
+const PLANS = { department: 'Department', college: 'College', institutional: 'University' };
+const STATUSES = { active: ['Active', 'green'], trial: ['Trial', 'blue'], suspended: ['Suspended', 'red'] };
 
-// Placeholder tenants shown only when the backend has no institutions yet.
-// Generic on purpose: no real school is hardcoded into the platform admin UI.
-const SAMPLE_TENANTS = [
-  { id: 'sample-1', name: 'Sample University', code: 'SU', domain: 'school.edu.ph', tier: 'University Enterprise', max_students: 1500, enrolled: 340, status: 'active', onboarding_stage: 4 },
-  { id: 'sample-2', name: 'Sample College', code: 'SC', domain: 'college.edu.ph', tier: 'College Suite', max_students: 500, enrolled: 0, status: 'pending', onboarding_stage: 3 },
-  { id: 'sample-3', name: 'Sample Institute', code: 'SI', domain: 'institute.edu.ph', tier: 'Department Lab', max_students: 200, enrolled: 0, status: 'pending', onboarding_stage: 2 },
-];
-
-const ONBOARDING_STEPS = [
-  'Application',
-  'Domain DNS/OTP verified',
-  'Offline lab key issued',
-  'Active subscription',
-];
-
-function tenantsFrom(instData) {
-  return Array.isArray(instData) && instData.length > 0 ? instData : SAMPLE_TENANTS;
-}
-
-function onboardingStage(inst) {
-  const raw = Number(inst.onboarding_stage);
-  if (raw >= 1 && raw <= 4) return raw;
-  return inst.status === 'active' ? 4 : 1;
-}
-
-function OnboardingStepper({ stage }) {
-  return (
-    <ol className="onboard-stepper" aria-label={`Onboarding step ${stage} of 4: ${ONBOARDING_STEPS[stage - 1]}`}>
-      {ONBOARDING_STEPS.map((label, i) => {
-        const n = i + 1;
-        const state = n < stage || stage === 4 ? 'done' : n === stage ? 'current' : '';
-        return (
-          <li key={label} className={`onboard-step ${state}`} title={label}>
-            <span className="dot">{state === 'done' ? '\u2713' : n}</span>
-            <span>{label}</span>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-// Platform Subscription Admin view: billing-level data only, never tenant content.
 export function SchoolSubscriptions() {
-  const { data: instData, loading, reload } = useLoad(() => api.getInstitutions().catch(() => null));
-  const [showAddSchool, setShowAddSchool] = useState(false);
-  const [showSubscriptionCheckout, setShowSubscriptionCheckout] = useState(false);
-  const [schoolNotice, setSchoolNotice] = useState('');
-
-  if (loading) return <Loading />;
-  const institutions = tenantsFrom(instData);
-
-  return (
-    <>
-      <PageHead
-        eyebrow="ADMINISTRATION"
-        title="School subscriptions"
-        subtitle="Licensed institutions, verified domains and seat utilization across all tenants."
-      >
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button className="btn btn-secondary" onClick={() => setShowSubscriptionCheckout(true)}>
-            <Icon name="award" size={14} /> Subscribe / Upgrade Plan
-          </button>
-          <button className="btn btn-primary" onClick={() => setShowAddSchool(true)}>
-            <Icon name="plus" size={14} /> Add school tenant
-          </button>
-        </div>
-      </PageHead>
-
-      <section className="card" style={{ marginTop: 8 }}>
-        <div className="section-head">
-          <div>
-            <h2>School subscriptions &amp; tenants</h2>
-            <p>Each subscribing school runs its own isolated School Admin.</p>
-          </div>
-        </div>
-
-        <div className="tenant-privacy-notice" role="note">
-          <Icon name="shield" size={18} />
-          <div>
-            <strong>Tenant data isolation &amp; privacy</strong>
-            Platform subscription admins only see high-level SaaS information: billing, verified domain
-            (@school.edu.ph), plan tier, seat utilization (e.g. 340 / 1,500 seats) and license status.
-            Private student code, grades and internal classes of another school are never visible here.
-          </div>
-        </div>
-
-        {schoolNotice && (
-          <div className="inline-notice" style={{ margin: '0 20px 14px' }}>
-            <Icon name="check" size={16} /> {schoolNotice}
-          </div>
-        )}
-
-        <Paginated items={institutions}>{(pageItems) => (<>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>INSTITUTION</th>
-                <th>VERIFIED DOMAIN</th>
-                <th>PLAN TIER</th>
-                <th>SEAT UTILIZATION</th>
-                <th>LICENSE &amp; ONBOARDING</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pageItems.map((inst) => {
-                const stage = onboardingStage(inst);
-                const seats = Number(inst.max_students) || 0;
-                const used = Number(inst.enrolled) || 0;
-                const pct = seats ? Math.min(100, Math.round((used / seats) * 100)) : 0;
-                const active = inst.status === 'active' && stage === 4;
-                return (
-                  <tr key={inst.id || inst.code}>
-                    <td>
-                      <div className="person-cell">
-                        <span className="avatar" style={{ background: '#e0e7ff', color: '#4338ca', fontWeight: 700 }}>
-                          {inst.code?.substring(0, 2) || 'SC'}
-                        </span>
-                        <div>
-                          <strong>{inst.name}</strong>
-                          <small style={{ color: 'var(--muted)', display: 'block' }}>Code: {inst.code}</small>
-                        </div>
-                      </div>
-                    </td>
-                    <td><code>@{inst.domain}</code></td>
-                    <td>
-                      <Badge tone={inst.tier?.includes('Enterprise') ? 'blue' : inst.tier?.includes('College') ? 'green' : ''}>
-                        {inst.tier}
-                      </Badge>
-                    </td>
-                    <td>
-                      <strong>{used.toLocaleString()}</strong> / {seats ? seats.toLocaleString() : 'Unlimited'} seats
-                      {seats > 0 && <div className="seat-meter"><span style={{ width: `${pct}%` }} /></div>}
-                    </td>
-                    <td>
-                      <span className={`status ${active ? 'status-success' : ''}`}>
-                        <span className="status-dot" />{active ? 'Active' : 'Onboarding'}
-                      </span>
-                      <OnboardingStepper stage={stage} />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        </>)}</Paginated>
-      </section>
-
-      {showAddSchool && (
-        <AddSchoolModal
-          onClose={() => setShowAddSchool(false)}
-          onAdded={(msg) => {
-            setShowAddSchool(false);
-            setSchoolNotice(msg);
-            reload?.();
-          }}
-        />
-      )}
-
-      {showSubscriptionCheckout && (
-        <SubscriptionModal
-          initialTier="college"
-          onClose={() => setShowSubscriptionCheckout(false)}
-          onSuccess={(sub) => {
-            setSchoolNotice(`Successfully provisioned ${sub.institution_name} (${sub.plan_tier}) via ${sub.payment_provider}!`);
-            reload?.();
-          }}
-        />
-      )}
-    </>
-  );
-}
-
-// Screen 15: Admin Overview (with System Logs Export & Multi-School Subscriptions)
-export function AdminOverview({ go }) {
-  const { data, error, loading } = useLoad(() => api.adminOverview());
-  const { data: instData } = useLoad(() => api.getInstitutions().catch(() => null));
-  const [logCategory, setLogCategory] = useState('All activity');
-
+  const { data, error, loading, reload } = useLoad(() => api.adminOverview());
+  const [editing, setEditing] = useState(null);
+  const [notice, setNotice] = useState('');
   if (loading) return <Loading />;
   if (error) return <Alert>{error}</Alert>;
-  const d = data || {};
-
-  const logs = [
-    { time: 'Today, 10:42 AM', actor: 'Elena Torres', action: 'Reset a user password', target: 'maya.chen@school.edu.ph', category: 'User', tone: 'info' },
-    { time: 'Today, 9:18 AM', actor: 'System', action: 'Blocked repeated sign-in attempts', target: 'IP 203.177.12.84', category: 'Security', tone: 'warning' },
-    { time: 'Today, 8:30 AM', actor: 'Prof. Marcus Lee', action: 'Created a coding room', target: 'CS 211 Data Structures', category: 'Room', tone: 'success' },
-    { time: 'Yesterday, 4:06 PM', actor: 'System', action: 'Automatic database backup completed', target: '8,492 submissions', category: 'System', tone: 'success' },
-    { time: 'Yesterday, 2:24 PM', actor: 'Elena Torres', action: 'Added a professor account', target: 'adrian.reyes@school.edu.ph', category: 'User', tone: 'info' },
-    { time: 'Sep 17, 11:52 AM', actor: 'System', action: 'Academic calendar configuration updated', target: 'SY 2026-2027', category: 'Academic term', tone: 'neutral' },
-  ];
-
-  const filteredLogs = logs.filter((log) => {
-    if (logCategory === 'All activity') return true;
-    return log.category.toLowerCase().includes(logCategory.toLowerCase());
-  });
-
-  const exportLogsCsv = () => {
-    exportToCsv('system-audit-logs.csv', filteredLogs, [
-      { key: 'time', label: 'Timestamp' },
-      { key: 'actor', label: 'Actor' },
-      { key: 'category', label: 'Category' },
-      { key: 'action', label: 'Action' },
-      { key: 'target', label: 'Target' },
-    ]);
-  };
-
-  const exportLogsJson = () => {
-    exportToJson('system-audit-logs.json', filteredLogs);
-  };
-
-  const institutions = tenantsFrom(instData);
-
   return (
     <>
-      <PageHead
-        eyebrow="ADMINISTRATION"
-        title="Admin overview"
-        subtitle="Manage your CodeRoom community, multi-school tenants, and platform access."
-      >
-        <button className="btn btn-primary" onClick={() => go('add-professor')}>
-          <Icon name="plus" size={15} /> Add professor
-        </button>
+      <PageHead title="Schools" subtitle="People join the school that owns their email domain, and classes are only open to people from the same school.">
+        <button className="btn btn-primary" onClick={() => setEditing({})}>Add a school</button>
       </PageHead>
-
-      <div className="stats-grid">
-        <Stat icon="users" label="Total students" value={d.students || '1,284'} subtext="+84 this semester" />
-        <Stat icon="book" label="Professors" value={d.professors || '48'} subtext="4 computing programs" />
-        <Stat icon="rooms" label="Coding rooms" value={d.rooms || '142'} subtext="96 currently active" />
-        <Stat icon="building" label="School tenants" value={institutions.length} subtext="Multi-tenant domains" />
+      <Alert kind="success">{notice}</Alert>
+      <div className="panel">
+        {data.schools.length === 0 && <Empty title="No schools yet">Nobody can register until you add a school and its email domain.</Empty>}
+        <ul className="list">
+          {data.schools.map((x) => {
+            const [label, tone] = STATUSES[x.status] || [x.status, ''];
+            return (
+              <li key={x.id}><div className="list-row">
+                <div className="grow">
+                  <button type="button" className="title" onClick={() => setEditing(x)}>{x.name}</button>
+                  <small>@{x.domain} · {PLANS[x.plan_tier] || x.plan_tier} plan</small>
+                </div>
+                <div className="side">
+                  <span className="num muted">{Number(x.student_count).toLocaleString()} of {Number(x.max_students).toLocaleString()} students</span>
+                  <Badge tone={tone}>{label}</Badge>
+                  <button className="btn btn-secondary sm" onClick={() => setEditing(x)}>Edit</button>
+                </div>
+              </div></li>
+            );
+          })}
+        </ul>
       </div>
-
-      <div className="admin-overview-grid">
-        <section className="card system-logs">
-          <div className="section-head">
-            <div>
-              <h2>Recent system logs</h2>
-              <p>Administrative, security, and automated system activity</p>
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button className="btn btn-secondary" onClick={exportLogsCsv}>
-                <Icon name="download" size={14} /> Export CSV
-              </button>
-              <button className="btn btn-secondary" onClick={exportLogsJson}>
-                <Icon name="download" size={14} /> Export JSON
-              </button>
-            </div>
-          </div>
-
-          <div className="log-toolbar">
-            <select value={logCategory} onChange={(e) => setLogCategory(e.target.value)} aria-label="Log category">
-              <option>All activity</option>
-              <option>Security</option>
-              <option>User</option>
-              <option>Room</option>
-              <option>System</option>
-            </select>
-            <select aria-label="Log period">
-              <option>Last 7 days</option>
-              <option>Last 30 days</option>
-              <option>This semester</option>
-            </select>
-            <span><i /> Live updates</span>
-          </div>
-
-          <Paginated items={filteredLogs}>{(pageItems) => (<>
-          <div className="table-wrap" style={{ overflowX: 'visible' }}>
-            <table style={{ minWidth: 0, width: '100%', tableLayout: 'auto' }}>
-              <thead>
-                <tr>
-                  <th style={{ width: '72%' }}>Event &amp; activity</th>
-                  <th style={{ width: '28%', textAlign: 'right' }}>Logged time</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pageItems.map((log) => (
-                  <tr key={`${log.time}-${log.action}`}>
-                    <td style={{ padding: '14px 20px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
-                        <span className={`status status-${log.tone}`} style={{ fontSize: 11, padding: '3px 9px' }}>
-                          <span className="status-dot" />{log.category}
-                        </span>
-                        <strong style={{ color: 'var(--ink)', fontSize: 14 }}>{log.actor}</strong>
-                      </div>
-                      <div style={{ color: '#4b5567', fontSize: 13, lineHeight: 1.45 }}>
-                        {log.action} {log.target && <span style={{ color: 'var(--muted)' }}>· {log.target}</span>}
-                      </div>
-                    </td>
-                    <td style={{ padding: '14px 20px', textAlign: 'right', verticalAlign: 'top', color: 'var(--muted)', fontSize: 13, whiteSpace: 'nowrap' }}>
-                      {log.time}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          </>)}</Paginated>
-          <div className="log-footer">
-            <span>Showing the {filteredLogs.length} most recent events</span>
-            <button className="text-link" onClick={() => exportToCsv('coderoom-audit-log.csv', filteredLogs)}>
-              Export audit log CSV <Icon name="arrow" size={14} />
-            </button>
-          </div>
-        </section>
-
-        <aside className="admin-side-stack">
-          <section className="card">
-            <div className="section-head">
-              <div>
-                <h2>System status</h2>
-                <p>Live platform health</p>
-              </div>
-              <span className="status status-success"><span className="status-dot" />Operational</span>
-            </div>
-            <div className="system-health">
-              <div>
-                <span><i className="healthy" />Application services</span>
-                <strong>99.99%</strong>
-              </div>
-              <div>
-                <span><i className="healthy" />Database</span>
-                <strong>18 ms</strong>
-              </div>
-              <div>
-                <span><i className="healthy" />Code runner</span>
-                <strong>24 jobs</strong>
-              </div>
-              <div>
-                <span><i className="healthy" />LAN Sync Daemon</span>
-                <strong>Online</strong>
-              </div>
-            </div>
-          </section>
-
-          <section className="card">
-            <div className="section-head">
-              <div>
-                <h2>Quick administration</h2>
-                <p>Common admin tasks</p>
-              </div>
-            </div>
-            <button className="quick-action" onClick={() => go('admin-users')}>
-              <span><Icon name="users" /></span>
-              <div>
-                <strong>Manage users directory</strong>
-                <small>View &amp; import platform accounts</small>
-              </div>
-              <Icon name="chevron" size={16} />
-            </button>
-            <button className="quick-action" onClick={() => go('add-professor')}>
-              <span><Icon name="plus" /></span>
-              <div>
-                <strong>Add professor</strong>
-                <small>Create faculty or admin access</small>
-              </div>
-              <Icon name="chevron" size={16} />
-            </button>
-          </section>
-        </aside>
-      </div>
+      {editing && <SchoolForm school={editing} onClose={() => setEditing(null)} onSaved={(name) => { setEditing(null); setNotice(`${name} was saved.`); reload(); }} />}
     </>
   );
 }
 
-function AddSchoolModal({ onClose, onAdded }) {
+function SchoolForm({ school, onClose, onSaved }) {
   const [f, setF] = useState({
-    name: '',
-    code: '',
-    domain: '',
-    tier: 'College Suite',
-    max_students: 2500,
-    contact_email: '',
+    name: school.name || '', short_name: school.short_name || '', domain: school.domain || '',
+    plan_tier: school.plan_tier || 'department', max_students: school.max_students || 500, status: school.status || 'active',
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
-
   const submit = async (e) => {
     e.preventDefault();
-    if (!f.name.trim() || !f.domain.trim() || !f.code.trim()) {
-      return setError('Please fill in Institution Name, Code, and Domain.');
-    }
+    const body = { ...f, name: f.name.trim(), short_name: f.short_name.trim(), domain: f.domain.trim().toLowerCase().replace(/^@/, ''), max_students: Number(f.max_students) };
+    if (!body.name || !body.short_name || !body.domain) return setError('A school needs a name, a short name and an email domain.');
     setBusy(true);
     setError('');
     try {
-      await api.createInstitution({
-        name: f.name.trim(),
-        code: f.code.trim().toUpperCase(),
-        domain: f.domain.trim().toLowerCase().replace(/^@/, ''),
-        tier: f.tier,
-        max_students: Number(f.max_students) || 1000,
-        contact_email: f.contact_email.trim() || null,
-      });
-      onAdded(`School tenant "${f.name}" has been registered.`);
+      if (school.id) await api.updateInstitution(school.id, body); else await api.createInstitution(body);
+      onSaved(body.name);
     } catch (err) {
       setError(err.message);
       setBusy(false);
     }
   };
-
   return (
-    <Modal title="Add School Tenant" subtitle="Provision a new university or college for CodeRoom." onClose={onClose} wide>
+    <Modal title={school.id ? 'Edit school' : 'Add a school'} onClose={onClose} wide>
       <form onSubmit={submit}>
         <Alert>{error}</Alert>
+        <Field label="School name"><input value={f.name} onChange={set('name')} autoFocus /></Field>
         <div className="form-grid">
-          <Field label="Institution Name">
-            <input type="text" value={f.name} onChange={set('name')} placeholder="e.g. Example State University" autoFocus />
-          </Field>
-          <Field label="School Code">
-            <input type="text" value={f.code} onChange={set('code')} placeholder="e.g. ESU" />
-          </Field>
-        </div>
-        <div className="form-grid">
-          <Field label="Email Domain (@...)" hint="Allowed institutional email suffix">
-            <input type="text" value={f.domain} onChange={set('domain')} placeholder="school.edu.ph" />
-          </Field>
-          <Field label="Subscription Tier">
-            <select value={f.tier} onChange={set('tier')}>
-              <option value="Department Lab">Department Lab Plan</option>
-              <option value="College Suite">College Suite</option>
-              <option value="University Enterprise">University Enterprise</option>
-            </select>
-          </Field>
-        </div>
-        <div className="form-grid">
-          <Field label="Max Student Seats">
-            <input type="number" value={f.max_students} onChange={set('max_students')} min={50} max={50000} />
-          </Field>
-          <Field label="Dean / Administrator Contact Email" optional>
-            <input type="email" value={f.contact_email} onChange={set('contact_email')} placeholder="dean@school.edu.ph" />
-          </Field>
+          <Field label="Short name"><input value={f.short_name} onChange={set('short_name')} maxLength={50} /></Field>
+          <Field label="Email domain" hint="Everyone with this address belongs to this school"><input value={f.domain} onChange={set('domain')} placeholder="school.edu.ph" /></Field>
+          <Field label="Plan"><select value={f.plan_tier} onChange={set('plan_tier')}>{Object.entries(PLANS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+          <Field label="Student limit"><input type="number" min={1} value={f.max_students} onChange={set('max_students')} /></Field>
+          <Field label="Status" hint="People cannot register with a suspended school"><select value={f.status} onChange={set('status')}>{Object.entries(STATUSES).map(([k, [v]]) => <option key={k} value={k}>{v}</option>)}</select></Field>
         </div>
         <div className="form-actions">
-          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Register Institution'}</button>
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save school'}</button>
         </div>
       </form>
     </Modal>
+  );
+}
+
+export function AdminOverview({ go }) {
+  const { data, error, loading } = useLoad(() => api.adminOverview());
+  if (loading) return <Loading />;
+  if (error) return <Alert>{error}</Alert>;
+  const { logs } = data;
+  const readable = (action) => { const t = action.replace(/_/g, ' '); return t[0].toUpperCase() + t.slice(1); };
+  const exportLogs = () => exportToCsv('coderoom-admin-log.csv', logs, ['created_at', 'actor', 'action', 'details']);
+  return (
+    <>
+      <PageHead title="Overview">
+        <button className="btn btn-primary" onClick={() => go('add-professor')}>Add a professor</button>
+      </PageHead>
+      <Figures items={[['Students', data.students], ['Professors', data.professors], ['Classes', data.rooms], ['Submissions', data.submissions], ['Schools', data.schools.length]]} />
+      <section className="panel">
+        <div className="section-head">
+          <h2>Admin log</h2>
+          {logs.length > 0 && <button className="btn btn-secondary sm" onClick={exportLogs}>Export CSV</button>}
+        </div>
+        {logs.length === 0 ? <Empty title="Nothing logged yet">Imports and class deletions are recorded here.</Empty> : (
+          <Paginated items={logs}>{(page) => (
+            <div className="table-wrap"><table>
+              <thead><tr><th>What</th><th>Who</th><th>When</th></tr></thead>
+              <tbody>{page.map((l) => (
+                <tr key={l.log_id}><td><strong>{readable(l.action)}</strong><small style={{ overflowWrap: 'anywhere' }}>{l.details}</small></td><td>{l.actor || 'Removed account'}</td><td style={{ whiteSpace: 'nowrap' }}>{fmtDate(l.created_at)}</td></tr>
+              ))}</tbody>
+            </table></div>
+          )}</Paginated>
+        )}
+      </section>
+    </>
   );
 }
 
@@ -534,60 +206,52 @@ export function ManageUsers({ user: me, go }) {
   return (
     <>
       <PageHead
-        eyebrow="DIRECTORY"
-        title="Manage users"
-        subtitle="Review platform accounts, configure access roles, and batch import/export roster."
+        title="People"
       >
-        <button className="btn btn-secondary" onClick={exportUsersCsv}>
-          <Icon name="download" size={15} /> Export CSV
-        </button>
-        <button className="btn btn-secondary" onClick={exportUsersJson}>
-          <Icon name="download" size={15} /> Export JSON
-        </button>
-        <button className="btn btn-secondary" onClick={() => setShowImportModal(true)}>
-          <Icon name="upload" size={15} /> Import users
-        </button>
-        <button className="btn btn-primary" onClick={() => go('add-professor')}>
-          <Icon name="plus" size={15} /> Add professor
-        </button>
+        <RowMenu items={[
+          { label: 'Export as CSV', icon: 'download', onClick: exportUsersCsv },
+          { label: 'Export as JSON', icon: 'download', onClick: exportUsersJson },
+        ]} />
+        <button className="btn btn-secondary" onClick={() => setShowImportModal(true)}>Import from CSV</button>
+        <button className="btn btn-primary" onClick={() => go('add-professor')}>Add a professor</button>
       </PageHead>
 
       {notice && (
-        <div className="inline-notice">
-          <Icon name="check" size={16} /> {notice}
-        </div>
+        <Alert kind={notice.startsWith('Error') ? 'error' : 'success'}>{notice}</Alert>
       )}
 
-      <div className="card table-card">
-        {/* PHASE 6: Advanced Filter Bar */}
-        <div className="filter-bar user-filter-bar">
+      <div className="search-row">
           <input
-            placeholder="Search by name, email, or Student ID…"
+            type="search"
+            aria-label="Search people"
+            placeholder="Name, email or student number"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          <select value={role} onChange={(e) => setRole(e.target.value)}>
+          <select aria-label="Role" value={role} onChange={(e) => setRole(e.target.value)}>
             <option value="">All roles</option>
             <option value="student">Students</option>
             <option value="professor">Professors</option>
             <option value="admin">Admins</option>
           </select>
-          <select value={program} onChange={(e) => setProgram(e.target.value)}>
-            <option value="">All Programs</option>
+          <select aria-label="Program" value={program} onChange={(e) => setProgram(e.target.value)}>
+            <option value="">All programs</option>
             {PROGRAMS.map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
-          <select value={yearLevel} onChange={(e) => setYearLevel(e.target.value)}>
-            <option value="">All Year Levels</option>
+          <select aria-label="Year level" value={yearLevel} onChange={(e) => setYearLevel(e.target.value)}>
+            <option value="">All year levels</option>
             {YEAR_LEVELS.map((y) => <option key={y} value={y}>{y}</option>)}
           </select>
           <input
-            placeholder="Section (e.g. BSCS 2B)"
+            aria-label="Section"
+            placeholder="Section"
             value={section}
             onChange={(e) => setSection(e.target.value)}
-            style={{ maxWidth: 160 }}
+            style={{ flex: '0 1 140px' }}
           />
-          <span>{users.length} of {rawUsers.length} users</span>
-        </div>
+      </div>
+      <p className="muted" style={{ marginBottom: 10 }}>{users.length} of {rawUsers.length} people</p>
+      <div className="panel">
 
         {loading ? <Loading /> : error ? <Alert>{error}</Alert> : users.length === 0 ? (
           <Empty title="No users found">Try adjusting your filters or search terms.</Empty>
@@ -597,51 +261,46 @@ export function ManageUsers({ user: me, go }) {
             <table>
               <thead>
                 <tr>
-                  <th>USER</th>
-                  <th>EMAIL</th>
-                  <th>ROLE</th>
-                  <th>PROGRAM</th>
-                  <th>STUDENT INFO</th>
-                  <th>STATUS</th>
+                  <th>Name</th>
+                  <th>Email</th>
+                  <th>Role</th>
+                  <th>Program</th>
+                  <th>Student details</th>
+                  <th>Account</th>
                   <th></th>
                 </tr>
               </thead>
               <tbody>
                 {pageItems.map((u) => {
-                  const roleStr = u.role === 'professor' && Number(u.is_admin) ? 'Professor · Admin' : u.role === 'professor' ? 'Professor' : Number(u.is_admin) ? 'Admin' : 'Student';
+                  const roleStr = u.role === 'professor' && Number(u.is_admin) ? 'Professor, admin' : u.role === 'professor' ? 'Professor' : Number(u.is_admin) ? 'Admin' : 'Student';
                   const studentInfo = u.role === 'student'
                     ? [u.student_number, u.year_level, u.section].filter(Boolean).join(' · ') || '—'
-                    : 'Faculty account';
-                  const programBadge = u.program || (u.role === 'student' ? 'BSCS' : 'CCS');
-
-                  return (
+                    : '—';
+                                    return (
                     <tr key={u.user_id}>
                       <td>
                         <div className="person-cell">
-                          <span className="avatar">
-                            {`${u.first_name?.[0] || ''}${u.last_name?.[0] || ''}`}
-                          </span>
                           <strong>{fullName(u)}</strong>
                         </div>
                       </td>
                       <td>{u.email}</td>
                       <td>{roleStr}</td>
                       <td>
-                        <Badge tone="blue">{programBadge}</Badge>
+                        {u.program || '—'}
                       </td>
                       <td>{studentInfo}</td>
                       <td>
                         {u.is_verified === false || Number(u.is_verified) === 0 ? (
-                          <span className="status status-warning"><span className="status-dot" />Pending OTP</span>
+                          <Badge tone="amber">Email not verified</Badge>
                         ) : (
-                          <span className="status status-success"><span className="status-dot" />Verified</span>
+                          <Badge>Verified</Badge>
                         )}
                       </td>
                       <td className="menu-cell">
                         {u.user_id !== me.user_id && (
                           <RowMenu items={[
                             ...(u.is_verified === false || Number(u.is_verified) === 0
-                              ? [{ label: 'Verify account (Lab override)', onClick: () => verifyUserNow(u) }]
+                              ? [{ label: 'Verify without email code', onClick: () => verifyUserNow(u) }]
                               : []),
                             { label: 'Edit user', onClick: () => setEditTargetUser(u) },
                             { label: 'Reset password', onClick: () => setResetTargetUser(u) },
@@ -662,9 +321,13 @@ export function ManageUsers({ user: me, go }) {
       {showImportModal && (
         <ImportUsersModal
           onClose={() => setShowImportModal(false)}
-          onImported={(count) => {
+          onImported={(count, created, skipped) => {
             setShowImportModal(false);
-            setNotice(`Successfully imported ${count} user(s).`);
+            setNotice([
+              `Imported ${count} ${count === 1 ? 'person' : 'people'}.`,
+              created > 0 && 'Their temporary passwords were downloaded as a CSV file; CodeRoom cannot show them again.',
+              skipped.length > 0 && `Skipped ${skipped.length}: ${skipped.slice(0, 5).map((x) => `row ${x.row} (${x.reason})`).join(', ')}.`,
+            ].filter(Boolean).join(' '));
             reload();
           }}
         />
@@ -807,7 +470,7 @@ function ResetUserPasswordModal({ user, onClose, onSuccess }) {
     setError('');
     try {
       await api.resetPassword(user.user_id, newPassword);
-      onSuccess(`Password updated for ${fullName(user)}. Hand credentials securely in person.`);
+      onSuccess(`Password updated for ${fullName(user)}. Give it to them in person.`);
     } catch (err) {
       setError(err.message);
       setBusy(false);
@@ -815,10 +478,10 @@ function ResetUserPasswordModal({ user, onClose, onSuccess }) {
   };
 
   return (
-    <Modal title={`Reset Password: ${fullName(user)}`} subtitle="Provide temporary credentials for this user." onClose={onClose}>
+    <Modal title={`New password for ${fullName(user)}`} onClose={onClose}>
       <form onSubmit={submit}>
         <Alert>{error}</Alert>
-        <Field label="New Temporary Password" hint="Hand this to the student or professor in person.">
+        <Field label="Temporary password" hint="Give it to them in person. They can change it in Settings.">
           <PasswordInput
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
@@ -828,7 +491,7 @@ function ResetUserPasswordModal({ user, onClose, onSuccess }) {
         </Field>
         <div className="form-actions">
           <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Update Password'}</button>
+          <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Set password'}</button>
         </div>
       </form>
     </Modal>
@@ -837,7 +500,6 @@ function ResetUserPasswordModal({ user, onClose, onSuccess }) {
 
 // PHASE 2: Import Users Modal (CSV / JSON)
 function ImportUsersModal({ onClose, onImported }) {
-  const fileInputRef = useRef(null);
   const [rows, setRows] = useState([]);
   const [fileName, setFileName] = useState('');
   const [error, setError] = useState('');
@@ -871,10 +533,11 @@ function ImportUsersModal({ onClose, onImported }) {
           first_name: r.first_name || r.firstname || '',
           last_name: r.last_name || r.lastname || '',
           email: r.email || '',
-          role: r.role || 'student',
-          program: r.program || r.dept || 'BSCS',
+          role: r.role || '',
+          password: r.password || '',
+          program: r.program || r.dept || '',
           student_number: r.student_number || r.student_id || r.id_number || '',
-          year_level: r.year_level || '1st Year',
+          year_level: r.year_level || '',
           section: r.section || '',
         })).filter((r) => r.email && r.first_name);
 
@@ -898,8 +561,10 @@ function ImportUsersModal({ onClose, onImported }) {
     setError('');
     try {
       const res = await api.importAdminUsers(rows);
-      const count = res?.imported_count ?? rows.length;
-      onImported(count);
+      // New accounts without a password in the file get a random one. This file is the only copy.
+      const created = res.users.filter((u) => u.temporary_password);
+      if (created.length) exportToCsv('coderoom-temporary-passwords.csv', created, ['last_name', 'first_name', 'email', 'temporary_password']);
+      onImported(res.imported, created.length, res.skipped);
     } catch (err) {
       setError(err.message);
       setBusy(false);
@@ -907,38 +572,30 @@ function ImportUsersModal({ onClose, onImported }) {
   };
 
   return (
-    <Modal title="Import Users" subtitle="Upload CSV or JSON roster to batch-create student or faculty accounts." onClose={onClose} wide>
+    <Modal title="Import people" onClose={onClose} wide>
       <div>
         <Alert>{error}</Alert>
 
-        <div className="import-dropzone" onClick={() => fileInputRef.current?.click()}>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv,.json"
-            style={{ display: 'none' }}
-            onChange={(e) => handleFile(e.target.files[0])}
-          />
-          <Icon name="upload" size={28} />
-          <strong>{fileName ? `Selected: ${fileName}` : 'Choose CSV or JSON file'}</strong>
-          <small>Required columns: first_name, last_name, email. Optional: program, student_number, year_level, section.</small>
-        </div>
+        <label className="import-dropzone">
+          <Icon name="upload" size={22} />
+          <strong>{fileName || 'Choose a CSV or JSON file'}</strong>
+          <small>Needs the columns first_name, last_name and email. Can also have role, program, student_number, year_level, section and password. New accounts without a password get a random one to hand out.</small>
+          <input type="file" accept=".csv,.json" className="sr-only" onChange={(e) => handleFile(e.target.files[0])} />
+        </label>
 
         {rows.length > 0 && (
           <div style={{ marginTop: 16 }}>
-            <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)', marginBottom: 8 }}>
-              Preview: {rows.length} valid user(s) ready for import
-            </p>
+            <p style={{ marginBottom: 8 }}>{rows.length} ready to import</p>
             <div className="table-wrap" style={{ maxHeight: 220, overflowY: 'auto' }}>
-              <table style={{ fontSize: 12 }}>
+              <table>
                 <thead>
                   <tr>
-                    <th>NAME</th>
-                    <th>EMAIL</th>
-                    <th>ROLE</th>
-                    <th>PROGRAM</th>
-                    <th>STUDENT ID</th>
-                    <th>SECTION</th>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Role</th>
+                    <th>Program</th>
+                    <th>Student number</th>
+                    <th>Section</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -946,8 +603,8 @@ function ImportUsersModal({ onClose, onImported }) {
                     <tr key={i}>
                       <td>{r.first_name} {r.last_name}</td>
                       <td>{r.email}</td>
-                      <td>{r.role}</td>
-                      <td>{r.program}</td>
+                      <td>{r.role || 'student'}</td>
+                      <td>{r.program || '—'}</td>
                       <td>{r.student_number || '—'}</td>
                       <td>{r.section || '—'}</td>
                     </tr>
@@ -966,7 +623,7 @@ function ImportUsersModal({ onClose, onImported }) {
         <div className="form-actions">
           <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
           <button className="btn btn-primary" onClick={submit} disabled={busy || rows.length === 0}>
-            {busy ? 'Importing…' : `Import ${rows.length} User(s)`}
+            {busy ? 'Importing…' : rows.length ? `Import ${rows.length}` : 'Import'}
           </button>
         </div>
       </div>
@@ -997,7 +654,7 @@ export function AddProfessorScreen({ go }) {
     setSubmitted(true);
     setError('');
     if (!valid) return;
-    if (!EMAIL_RE.test(values.email)) return setError('Enter a valid institutional email address.');
+    if (!EMAIL_RE.test(values.email)) return setError('Enter a valid email address.');
     if (values.password.length < 8) return setError('Temporary password must be at least 8 characters.');
 
     setBusy(true);
@@ -1023,23 +680,18 @@ export function AddProfessorScreen({ go }) {
   return (
     <>
       <button className="back-link" onClick={() => go('admin-users')}>
-        ← Back to users
+        People
       </button>
       <PageHead
-        eyebrow="FACULTY ACCOUNTS"
-        title="Add professor"
-        subtitle="Create an account and provision department credentials securely."
+        title="Add a professor"
       />
 
-      <form className="form-card compact-form" onSubmit={submit}>
+      <form className="panel panel-body" style={{ maxWidth: 720 }} onSubmit={submit}>
         <section>
-          <h2>Personal information</h2>
-          <p>Enter the professor’s name as it appears in university records.</p>
           <div className="form-grid three">
             <Field label="First name">
               <input
                 type="text"
-                placeholder="Elena"
                 value={values.first}
                 onChange={(e) => setValues({ ...values, first: e.target.value })}
                 autoFocus
@@ -1048,7 +700,6 @@ export function AddProfessorScreen({ go }) {
             <Field label="Middle name" optional>
               <input
                 type="text"
-                placeholder="M."
                 value={values.middle}
                 onChange={(e) => setValues({ ...values, middle: e.target.value })}
               />
@@ -1056,7 +707,6 @@ export function AddProfessorScreen({ go }) {
             <Field label="Last name">
               <input
                 type="text"
-                placeholder="Torres"
                 value={values.last}
                 onChange={(e) => setValues({ ...values, last: e.target.value })}
               />
@@ -1065,10 +715,8 @@ export function AddProfessorScreen({ go }) {
         </section>
 
         <section>
-          <h2>Account &amp; Department details</h2>
-          <p>Assign institutional email, primary program, and temporary credentials.</p>
           <div className="form-grid">
-            <Field label="Institutional email">
+            <Field label="School email">
               <input
                 type="email"
                 placeholder="name@school.edu.ph"
@@ -1076,10 +724,10 @@ export function AddProfessorScreen({ go }) {
                 onChange={(e) => setValues({ ...values, email: e.target.value })}
               />
             </Field>
-            <Field label="Primary Program / Department">
+            <Field label="Program">
               <select value={values.program} onChange={(e) => setValues({ ...values, program: e.target.value })}>
                 {PROGRAMS.map((p) => <option key={p} value={p}>{p}</option>)}
-                <option value="College-Wide">College-Wide / All Programs</option>
+                <option value="College-Wide">All programs</option>
               </select>
             </Field>
           </div>
@@ -1099,21 +747,18 @@ export function AddProfessorScreen({ go }) {
             />
             <span>
               <strong>Also make this professor an admin</strong>
-              <small>Admins can manage platform users and academic term settings.</small>
+              <small>Admins manage people, schools and the school term. An admin account does not teach classes.</small>
             </span>
           </label>
         </section>
 
-        {error && <div className="form-message error"><Icon name="warning" size={16} /> {error}</div>}
-        {submitted && success && (
-          <div className="form-message success">
-            <Icon name="check" size={17} /> Professor account created. The credentials are now active for offline login.
-          </div>
-        )}
+        <Alert>{error}</Alert>
+        {submitted && !valid && <Alert>Fill in the name, email and temporary password.</Alert>}
+        {success && <Alert kind="success">Account created. They can sign in with the temporary password now.</Alert>}
 
         <div className="form-actions">
           <button type="button" className="btn btn-secondary" onClick={() => go('admin-users')}>Cancel</button>
-          <button className="btn btn-primary" disabled={busy}>Create professor account</button>
+          <button className="btn btn-primary" disabled={busy}>{busy ? 'Creating…' : 'Create account'}</button>
         </div>
       </form>
     </>

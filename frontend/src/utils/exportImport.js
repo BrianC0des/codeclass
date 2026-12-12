@@ -2,7 +2,9 @@
 
 function escapeCsvCell(val) {
   if (val === null || val === undefined) return '';
-  const str = String(val);
+  let str = String(val);
+  // Names come from students; a leading = + - @ would run as a formula when opened in Excel.
+  if (typeof val === 'string' && /^[=+\-@\t\r]/.test(str)) str = `'${str}`;
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

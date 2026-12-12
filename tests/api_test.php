@@ -61,6 +61,19 @@ ok('admin-created professor gets the school of the email domain', $s === 201 && 
 ok('unknown school is rejected instead of falling back to id 1', $s === 400, $b);
 [$s, $b] = $admin->call('POST', '/admin/users/import', ['users' => [['first_name' => 'Csv', 'last_name' => 'Kid', 'email' => 'csv@wmsu.edu.ph', 'student_number' => '2024-00077', 'password' => PASSWORD, 'section' => 'BSCS 2B']]]);
 ok('CSV import works', $s === 200 || $s === 201, $b);
+[, $b] = $admin->call('POST', '/admin/users/import', ['users' => [
+    ['first_name' => 'Csv', 'last_name' => 'Kid', 'email' => 'csv@wmsu.edu.ph'],
+    ['first_name' => 'No', 'last_name' => 'Password', 'email' => 'nopass@wmsu.edu.ph'],
+    ['first_name' => 'No', 'last_name' => 'School', 'email' => 'a@nowhere.example'],
+]]);
+[$again] = (new Client())->call('POST', '/login', ['email' => 'csv@wmsu.edu.ph', 'password' => PASSWORD]);
+ok('importing someone again keeps their password', $again === 200);
+[$temp] = (new Client())->call('POST', '/login', ['email' => 'nopass@wmsu.edu.ph', 'password' => $b['users'][1]['temporary_password'] ?? '']);
+[$weak] = (new Client())->call('POST', '/login', ['email' => 'nopass@wmsu.edu.ph', 'password' => 'password123']);
+ok('new imports get a random password, not a shared one', $temp === 200 && $weak === 401, [$temp, $weak]);
+ok('skipped rows are reported', count($b['skipped']) === 1, $b['skipped']);
+[$s, $b] = $admin->call('GET', '/admin/overview');
+ok('admin overview has real schools and log entries', count($b['schools']) > 0 && count($b['logs']) > 0, $s);
 [$s, $b] = (new Client())->call('POST', '/register', ['first_name' => 'Reg', 'last_name' => 'Istered', 'email' => 'reg@wmsu.edu.ph', 'password' => PASSWORD, 'student_number' => '2024-00088', 'year_level' => '2nd Year', 'section' => 'BSCS 2A']);
 ok('self registration works', $s === 201, $b);
 
@@ -157,6 +170,10 @@ $full['test_cases'][] = ['input' => "0 0\n", 'expected_output' => '0'];
 [$s] = $prof->call('PUT', "/challenges/$cid", ['test_cases' => $full['test_cases']]);
 [, $b] = $prof->call('GET', "/submissions/$sid");
 ok('editing tests keeps recorded results', $s === 200 && count($b['test_results']) === 2, $b['test_results']);
+
+[$s] = $stu->call('POST', '/activity-log', ['submission_id' => $sid, 'event_type' => 'paste_attempt', 'count' => 2]);
+[, $b] = $prof->call('GET', "/rooms/{$room['room_id']}/live-monitor?challenge_id=$cid");
+ok('live monitor counts results and paste attempts', max(array_column($b['students'], 'copy_attempts')) === ($s === 200 ? 2 : 0), [$s, $b['students']]);
 
 echo "Bulk approval, locks, sections\n";
 $csv = new Client('csv@wmsu.edu.ph');

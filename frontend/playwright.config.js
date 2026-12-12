@@ -13,12 +13,12 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
-  // E2E workflows share seeded QA accounts and one isolated database.
+  // Specs share one database.
   workers: 1,
   reporter: [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }]],
   outputDir: 'test-results',
   use: {
-    baseURL: process.env.BASE_URL || 'http://127.0.0.1:5173',
+    baseURL: process.env.BASE_URL || 'http://127.0.0.1:8098',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
@@ -40,11 +40,13 @@ export default defineConfig({
       use: { ...devices['Pixel 7'], defaultBrowserType: 'chromium' },
     },
   ],
+  // The built site, served by PHP as in the lab, on the throwaway coderoom_test database.
   webServer: {
-    command: 'npm run dev -- --host 127.0.0.1',
-    url: 'http://127.0.0.1:5173',
-    reuseExistingServer: !process.env.CI,
-    timeout: 120000,
-    cwd: process.cwd(),
+    command: 'php ../scripts/setup_test_db.php && php -S 127.0.0.1:8098 -t ../public ../public/index.php',
+    url: 'http://127.0.0.1:8098/api/health',
+    env: { CODEROOM_DB_NAME: 'coderoom_test', PHP_CLI_SERVER_WORKERS: '6' },
+    reuseExistingServer: false,
+    stderr: 'ignore',
+    timeout: 60000,
   },
 });

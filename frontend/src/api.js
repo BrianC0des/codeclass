@@ -100,22 +100,29 @@ export const api = {
   deleteRoom: (roomId, reason = '') => roomsChanged(del(`/rooms/${roomId}`, reason ? { reason } : undefined)),
   leaveRoom: (roomId) => roomsChanged(del(`/rooms/${roomId}/leave`)),
   liveMonitor: (roomId, challengeId) => get(`/rooms/${roomId}/live-monitor${challengeId ? `?challenge_id=${challengeId}` : ''}`),
-  batchApprove: (roomId, challengeId, minScore = 100) => post(`/rooms/${roomId}/batch-approve`, { challenge_id: challengeId, min_score: minScore }),
+  batchApprove: (roomId, challengeId) => post(`/rooms/${roomId}/batch-approve`, { challenge_id: challengeId }),
 
   // Challenges
   createChallenge: (payload) => post('/challenges', payload),
   updateChallenge: (challengeId, payload) => put(`/challenges/${challengeId}`, payload),
   deleteChallenge: (challengeId) => del(`/challenges/${challengeId}`),
   challenge: (id) => get(`/challenges/${id}`),
-  getChallenge: (id) => get(`/challenges/${id}`),
-  startChallenge: (id) => get(`/challenges/${id}`),
-  runChallengeCode: (challengeId, payload) => post(`/challenges/${challengeId}/run`, {
-    code: payload.code,
-    custom_input: payload.custom_input,
-  }),
+  runTests: (challengeId, code, customCases = []) => post(`/challenges/${challengeId}/run`, { code, custom_cases: customCases }),
+  runReference: (language, code, cases) => post('/code/run', { language, code, cases }),
+
+  // Interactive terminal
+  terminalStart: (challengeId, code) => post(`/challenges/${challengeId}/terminal`, { code }),
+  terminalPoll: (id, offset) => get(`/terminal/${id}?offset=${offset}`),
+  terminalSend: (id, text) => post(`/terminal/${id}`, { text }),
+  terminalEof: (id) => post(`/terminal/${id}`, { eof: true }),
+  terminalStop: (id) => del(`/terminal/${id}`),
+
+  // Announcements
+  createPost: (roomId, body) => post(`/rooms/${roomId}/posts`, { body }),
+  deletePost: (roomId, postId) => del(`/rooms/${roomId}/posts/${postId}`),
+  exportRoomChallenges: (roomId) => get(`/rooms/${roomId}/challenges/export`),
 
   // Submissions & Rubrics
-  saveCode: (submissionId, code) => put(`/submissions/${submissionId}`, { code }),
   saveDraft: (submissionId, code) => put(`/submissions/${submissionId}`, { code }),
   submit: (submissionId, code) => post(`/submissions/${submissionId}/submit`, { code }),
   submission: (id) => get(`/submissions/${id}`),
@@ -123,14 +130,7 @@ export const api = {
     const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== '')).toString();
     return get(`/submissions${qs ? `?${qs}` : ''}`);
   },
-  review: (submissionId, final_score, feedback) =>
-    post(`/submissions/${submissionId}/review`, { final_score, feedback }),
-  gradeSubmission: (submissionId, payload) => post(`/submissions/${submissionId}/review`, {
-    final_score: payload.score ?? payload.final_score,
-    score: payload.score ?? payload.final_score,
-    feedback: payload.feedback,
-    rubric_scores: payload.rubric_scores,
-  }),
+  review: (submissionId, rubric_scores, feedback) => post(`/submissions/${submissionId}/review`, { rubric_scores, feedback }),
   logActivity: (submission_id, event_type, count = 1) => post('/activity-log', { submission_id, event_type, count }),
 
   // User Settings

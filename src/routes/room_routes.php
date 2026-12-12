@@ -725,12 +725,12 @@ function handle_room_routes(string $method, string $path): bool
                     COUNT(tr.result_id) AS tested_count,
                     COALESCE(MAX(CASE WHEN al_ts.event_type = "tab_switch"   THEN al_ts.event_count ELSE 0 END), 0) AS tab_switches,
                     COALESCE(MAX(CASE WHEN al_wb.event_type = "window_blur"  THEN al_wb.event_count ELSE 0 END), 0) AS window_blurs,
-                    COALESCE(MAX(CASE WHEN al_ca.event_type = "copy_attempt" THEN al_ca.event_count ELSE 0 END), 0) AS copy_attempts
+                    (SELECT COALESCE(SUM(al.event_count), 0) FROM activity_logs al WHERE al.submission_id = s.submission_id
+                     AND al.event_type IN ("copy_attempt", "cut_attempt", "paste_attempt")) AS copy_attempts
                 FROM submissions s
                 LEFT JOIN test_results tr   ON tr.submission_id = s.submission_id
                 LEFT JOIN activity_logs al_ts ON al_ts.submission_id = s.submission_id AND al_ts.event_type = "tab_switch"
                 LEFT JOIN activity_logs al_wb ON al_wb.submission_id = s.submission_id AND al_wb.event_type = "window_blur"
-                LEFT JOIN activity_logs al_ca ON al_ca.submission_id = s.submission_id AND al_ca.event_type = "copy_attempt"
                 WHERE s.challenge_id = ?
                 GROUP BY s.submission_id
             ');
@@ -774,7 +774,7 @@ function handle_room_routes(string $method, string $path): bool
                 $tabSwitches  = (int)$sub['tab_switches'];
                 $windowBlurs  = (int)$sub['window_blurs'];
                 $copyAttempts = (int)$sub['copy_attempts'];
-                $isFlagged    = ($tabSwitches >= 3 || $windowBlurs >= 5);
+                $isFlagged    = ($tabSwitches >= 3 || $windowBlurs >= 5 || $copyAttempts >= 3);
 
                 if ($rawStatus === 'graded' && $totalTestCount > 0 && $passedCount >= $totalTestCount) {
                     $perfectScores++;

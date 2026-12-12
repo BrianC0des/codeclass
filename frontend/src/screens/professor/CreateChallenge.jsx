@@ -1,609 +1,269 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api.js';
-import { Alert, Field, Icon, Modal, PageHead, toMysqlDate, LANGUAGES } from '../../components.jsx';
-import { DeadlinePicker } from '../../components/DeadlinePicker.jsx';
-import { list, STANDARD_RUBRIC_PRESET } from './shared.jsx';
+import { Alert, Field, LANGUAGES, Loading, PageHead, fmtDate, leaveGuard, useLoad } from '../../components.jsx';
+import CodeEditor from '../../components/CodeEditor.jsx';
+import { ResultBlocks, verdictOf } from '../../components/Cases.jsx';
+import { PRESETS, RubricEditor, rubricTotal, withIds } from '../../components/RubricEditor.jsx';
 
+const pad = (n) => String(n).padStart(2, '0');
+const toInput = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const fromMysql = (value) => (value ? String(value).slice(0, 16).replace(' ', 'T') : '');
+const at = (days, hour, minute = 0) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, minute, 0, 0); return toInput(d); };
+const inHours = (n) => toInput(new Date(Date.now() + n * 3600000));
 
-// ---------------------------------------------------------------------------
-// AI test-case helper: build a prompt to paste into any AI, then import its JSON reply
-// ---------------------------------------------------------------------------
-function buildTestCasePrompt({ title, description, language, samples, hidden }) {
-  return [
-    'You are helping a professor write test cases for an auto-graded programming exercise.',
-    'Student programs read from standard input and print to standard output. They are graded by comparing stdout to the expected output exactly (trailing whitespace is ignored).',
-    '',
-    `PROBLEM TITLE: ${title.trim() || '(untitled)'}`,
-    `LANGUAGE: ${language}`,
-    'PROBLEM STATEMENT:',
-    description.trim(),
-    '',
-    'TASK:',
-    `1. Write ${samples} sample test case(s): simple, and they illustrate the problem statement.`,
-    `2. Write ${hidden} hidden test case(s) for grading: typical input, smallest/boundary input, single element or empty-like input, duplicates, negative or zero values (if allowed), a tricky case that catches common mistakes, and one larger case that is still easy to verify by hand.`,
-    '3. Follow the input format exactly as the problem statement describes it. Do not invent a different format.',
-    '4. Work out every expected output carefully, step by step. Keep inputs small enough to verify by hand. Never guess an output.',
-    `5. Also write a correct reference solution in ${language} that reads stdin and prints stdout, and make sure it produces each expected_output.`,
-    '',
-    'OUTPUT FORMAT: reply with ONE JSON object inside a single ```json code block and nothing else. Use \\n for line breaks inside strings. No trailing spaces. Schema:',
-    '```json',
-    '{',
-    '  "test_cases": [',
-    '    { "input": "3\\n1 2 3", "expected_output": "6", "is_hidden": false, "note": "why this case exists" }',
-    '  ],',
-    '  "reference_solution": "full source code as a string"',
-    '}',
-    '```',
-  ].join('\n');
+let uid = 0;
+const newCase = (c = {}) => ({ key: (uid += 1), test_case_id: 0, input: '', expected_output: '', is_hidden: 0, ...c });
+
+// Create a challenge in a class, or edit an existing one when `challengeId` is given.
+export function CreateChallenge({ roomId, challengeId, go, editorSettings }) {
+  const { data, error, loading } = useLoad(async () => {
+    const existing = challengeId ? await api.challenge(challengeId) : null;
+    const room = await api.room(existing ? existing.challenge.room_id : roomId);
+    return { existing, room: room.room, others: room.challenges.filter((c) => Number(c.challenge_id) !== Number(challengeId)), students: room.students };
+  }, [roomId, challengeId]);
+  if (loading) return <Loading />;
+  if (error) return <Alert>{error}</Alert>;
+  return <Builder {...data} go={go} settings={editorSettings} />;
 }
 
-
-function parseAiTestCases(raw) {
-  let text = String(raw || '').trim();
-  if (!text) throw new Error('Paste the AI response first.');
-  const fence = text.match(/```json\s*([\s\S]*?)```/i) || text.match(/```\s*([\s\S]*?)```/);
-  if (fence) text = fence[1].trim();
-  const start = text.search(/[[{]/);
-  if (start > 0) text = text.slice(start);
-  const end = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
-  if (end >= 0) text = text.slice(0, end + 1);
-
-  let data;
-  try {
-    data = JSON.parse(text);
-  } catch (e) {
-    throw new Error(`That is not valid JSON (${e.message}). Ask the AI to reply with only the JSON block.`);
-  }
-  const arr = Array.isArray(data) ? data : (data.test_cases || data.testCases || data.tests);
-  if (!Array.isArray(arr) || arr.length === 0) throw new Error('No "test_cases" array was found in the JSON.');
-
-  const asText = (v) => (typeof v === 'string' ? v : (typeof v === 'number' || typeof v === 'boolean') ? String(v) : null);
-  const clean = (s) => s.replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\s+$/, '');
-  const cases = [];
-  const warnings = [];
-  const seen = new Set();
-  arr.slice(0, 40).forEach((c, i) => {
-    const input = asText(c?.input);
-    const output = asText(c?.expected_output ?? c?.output);
-    if (input === null || output === null) { warnings.push(`Case ${i + 1} skipped: input and expected_output must be text.`); return; }
-    const inp = clean(input);
-    const out = clean(output);
-    if (!inp || !out) { warnings.push(`Case ${i + 1} skipped: input or expected_output is empty.`); return; }
-    if (seen.has(inp)) { warnings.push(`Case ${i + 1} skipped: same input as an earlier case.`); return; }
-    seen.add(inp);
-    const hid = c.is_hidden ?? c.hidden;
-    cases.push({ input: inp, output: out, is_hidden: hid === true || hid === 1 || hid === 'true', note: typeof c.note === 'string' ? c.note : '' });
+function Builder({ existing, room, others, students, go, settings }) {
+  const old = existing?.challenge;
+  const [f, setF] = useState({
+    title: old?.title || '',
+    description: old?.description || '',
+    language: old?.language || 'Python',
+    starter_code: old?.starter_code || '',
+    starts_at: fromMysql(old?.starts_at),
+    deadline: fromMysql(old?.deadline) || at(7, 23, 59),
+    target_section: old?.target_section || 'ALL',
   });
-  if (arr.length > 40) warnings.push('Only the first 40 cases were read.');
-  if (cases.length === 0) throw new Error('None of the cases were usable. ' + warnings.join(' '));
-  if (!cases.some((c) => c.is_hidden)) warnings.push('No hidden cases were included. Hidden cases are what prevent hardcoded answers.');
-  if (!cases.some((c) => !c.is_hidden)) warnings.push('No sample cases were included, so students will have nothing to dry-run against.');
-
-  return { cases, warnings, reference: typeof data.reference_solution === 'string' ? data.reference_solution : '' };
-}
-
-
-async function copyText(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(ta);
-    return ok;
-  }
-}
-
-
-function AiTestCasesModal({ title, description, language, onClose, onApply }) {
-  const [step, setStep] = useState('prompt');
-  const [samples, setSamples] = useState(2);
-  const [hidden, setHidden] = useState(6);
-  const [copied, setCopied] = useState('');
-  const [pasted, setPasted] = useState('');
-  const [error, setError] = useState('');
-  const [parsed, setParsed] = useState(null);
-  const [mode, setMode] = useState('replace');
-
-  const hasProblem = description.trim().length > 0;
-  const prompt = hasProblem ? buildTestCasePrompt({ title, description, language, samples, hidden }) : '';
-
-  const copy = async (what, text) => {
-    if (await copyText(text)) {
-      setCopied(what);
-      window.setTimeout(() => setCopied(''), 2000);
-    }
-  };
-
-  const check = () => {
-    setError('');
-    setParsed(null);
-    try {
-      setParsed(parseAiTestCases(pasted));
-    } catch (e) {
-      setError(e.message);
-    }
-  };
-
-  const num = (set) => (e) => set(Math.max(0, Math.min(20, Number(e.target.value) || 0)));
-
-  return (
-    <Modal title="Generate test cases with AI" subtitle="Copy the prompt into any AI, then paste its JSON reply back here." onClose={onClose} wide>
-      <div className="tabs" style={{ marginBottom: 14 }}>
-        <button type="button" className={step === 'prompt' ? 'active' : ''} onClick={() => setStep('prompt')}>1. Copy prompt</button>
-        <button type="button" className={step === 'paste' ? 'active' : ''} onClick={() => setStep('paste')}>2. Paste AI reply</button>
-      </div>
-
-      {step === 'prompt' && (
-        <>
-          {!hasProblem ? (
-            <Alert kind="info">Write the problem statement first. The prompt is built from your title, instructions and language.</Alert>
-          ) : (
-            <>
-              <div style={{ display: 'flex', gap: 14, marginBottom: 10, alignItems: 'end', flexWrap: 'wrap' }}>
-                <Field label="Sample cases"><input type="number" min={0} max={20} value={samples} onChange={num(setSamples)} style={{ width: 90 }} /></Field>
-                <Field label="Hidden cases"><input type="number" min={0} max={20} value={hidden} onChange={num(setHidden)} style={{ width: 90 }} /></Field>
-              </div>
-              <textarea readOnly rows={14} value={prompt} onFocus={(e) => e.target.select()} style={{ width: '100%', fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 12 }} />
-              <div className="form-actions">
-                <button type="button" className="btn btn-ghost" onClick={onClose}>Close</button>
-                <button type="button" className="btn btn-secondary" onClick={() => copy('prompt', prompt)}>
-                  <Icon name="file" size={14} /> {copied === 'prompt' ? 'Copied!' : 'Copy prompt'}
-                </button>
-                <button type="button" className="btn btn-primary" onClick={() => setStep('paste')}>Next: paste reply</button>
-              </div>
-            </>
-          )}
-        </>
-      )}
-
-      {step === 'paste' && (
-        <>
-          <textarea
-            rows={10}
-            value={pasted}
-            onChange={(e) => { setPasted(e.target.value); setParsed(null); setError(''); }}
-            placeholder={'Paste the AI reply here (the JSON block is enough)...'}
-            style={{ width: '100%', fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 12 }}
-          />
-          <Alert>{error}</Alert>
-
-          {parsed && (
-            <div style={{ marginTop: 12 }}>
-              {parsed.warnings.length > 0 && <Alert kind="info">{parsed.warnings.join(' ')}</Alert>}
-              <p style={{ fontSize: 13, margin: '8px 0' }}>
-                <b>{parsed.cases.length}</b> usable case(s) found: {parsed.cases.filter((c) => !c.is_hidden).length} sample, {parsed.cases.filter((c) => c.is_hidden).length} hidden.
-              </p>
-              <div style={{ maxHeight: 220, overflow: 'auto', border: '1px solid var(--line)', borderRadius: 8 }}>
-                <table>
-                  <thead><tr><th>#</th><th>Type</th><th>Input</th><th>Expected output</th></tr></thead>
-                  <tbody>
-                    {parsed.cases.map((c, i) => (
-                      <tr key={i}>
-                        <td>{i + 1}</td>
-                        <td>{c.is_hidden ? 'Hidden' : 'Sample'}</td>
-                        <td><pre style={{ margin: 0, fontSize: 12 }}>{c.input}</pre></td>
-                        <td><pre style={{ margin: 0, fontSize: 12 }}>{c.output}</pre></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <Alert kind="info">AI can get expected outputs wrong. Spot-check a few, ideally by running the reference solution below on the inputs, before you post.</Alert>
-              {parsed.reference && (
-                <button type="button" className="btn btn-secondary" style={{ marginBottom: 8 }} onClick={() => copy('ref', parsed.reference)}>
-                  <Icon name="code" size={14} /> {copied === 'ref' ? 'Copied!' : 'Copy reference solution'}
-                </button>
-              )}
-              <div style={{ display: 'flex', gap: 14, fontSize: 13, margin: '6px 0' }}>
-                <label><input type="radio" checked={mode === 'replace'} onChange={() => setMode('replace')} /> Replace existing test cases</label>
-                <label><input type="radio" checked={mode === 'append'} onChange={() => setMode('append')} /> Add to existing</label>
-              </div>
-            </div>
-          )}
-
-          <div className="form-actions">
-            <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
-            {!parsed ? (
-              <button type="button" className="btn btn-primary" onClick={check} disabled={!pasted.trim()}>Check reply</button>
-            ) : (
-              <button type="button" className="btn btn-primary" onClick={() => onApply(parsed.cases, mode)}>
-                Use {parsed.cases.length} test case{parsed.cases.length !== 1 ? 's' : ''}
-              </button>
-            )}
-          </div>
-        </>
-      )}
-    </Modal>
-  );
-}
-
-
-// Screen 12: Create Challenge (PHASE 3: Sample vs Hidden Tests + PHASE 7: 100-Point Rubric Builder)
-export function CreateChallenge({ roomId, roomName, go }) {
-  const [activeTab, setActiveTab] = useState(0); // 0 = Problem Specs, 1 = Test Cases, 2 = Grading Rubric
-  const [tests, setTests] = useState([
-    { id: 1, input: '', output: '', is_hidden: false },
-    { id: 2, input: '', output: '', is_hidden: true },
-  ]);
-  const [rubric, setRubric] = useState(STANDARD_RUBRIC_PRESET);
-  const [useCustomRubric, setUseCustomRubric] = useState(true);
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [language, setLanguage] = useState('C++');
-  const [targetSection, setTargetSection] = useState('ALL');
-  const [startsAt, setStartsAt] = useState('');
-  const [deadline, setDeadline] = useState('');
-  const [submitted, setSubmitted] = useState(false);
-  const [posted, setPosted] = useState(false);
+  const [useStarter, setUseStarter] = useState(!!old?.starter_code);
+  const [cases, setCases] = useState(() => (existing ? existing.test_cases.map((t) => newCase(t)) : [newCase()]));
+  const [rubric, setRubric] = useState(() => old?.rubrics || withIds(PRESETS['Tests and code review']));
+  const [tab, setTab] = useState('problem');
+  const [solution, setSolution] = useState('');
+  const [results, setResults] = useState({}); // case key -> result of the solution
+  const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [aiOpen, setAiOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const [dirty, setDirty] = useState(false);
+  const starter = useRef(null);
 
-  const applyAiCases = (cases, mode) => {
-    const stamp = Date.now();
-    const fresh = cases.map((c, i) => ({ id: stamp + i, input: c.input, output: c.output, is_hidden: c.is_hidden }));
-    const keep = mode === 'append' ? tests.filter((t) => t.input.trim() || t.output.trim()) : [];
-    setTests([...keep, ...fresh]);
-    setAiOpen(false);
+  useEffect(() => {
+    if (!dirty) return undefined;
+    leaveGuard.message = 'This challenge has changes that are not saved.';
+    const warn = (e) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => { leaveGuard.message = ''; window.removeEventListener('beforeunload', warn); };
+  }, [dirty]);
+
+  const touch = (fn) => (value) => { setDirty(true); setError(''); fn(value); };
+  const changeF = touch((patch) => setF((prev) => ({ ...prev, ...patch })));
+  const set = (key) => (e) => changeF({ [key]: e.target.value });
+  const changeRubric = touch(setRubric);
+  const changeCases = touch(setCases);
+  const patchCase = (key, patch) => {
+    changeCases(cases.map((c) => (c.key === key ? { ...c, ...patch } : c)));
+    if ('input' in patch || 'expected_output' in patch) setResults((r) => ({ ...r, [key]: undefined }));
   };
 
-  const totalRubricPoints = rubric.reduce((acc, r) => acc + (Number(r.max_points) || 0), 0);
-  const visibleCount = tests.filter((t) => !t.is_hidden).length;
-  const hiddenCount = tests.filter((t) => t.is_hidden).length;
-
-  const loadStandardPreset = () => setRubric(STANDARD_RUBRIC_PRESET);
-
-  const addCriterion = () => {
-    setRubric([...rubric, { id: Date.now(), criterion: 'New Criterion', description: 'Description of evaluation criteria...', max_points: 10, is_auto: false }]);
-  };
-
-  const removeCriterion = (id) => setRubric(rubric.filter((r) => r.id !== id));
-
-  const updateCriterion = (id, field, value) => {
-    setRubric(rubric.map((r) => (r.id === id ? { ...r, [field]: value } : r)));
-  };
-
-  // Tab 0 → 1 validation
-  const goToTestCases = () => {
-    setSubmitted(true);
-    if (!title.trim()) { setError('Please enter a challenge title.'); return; }
-    if (!description.trim()) { setError('Please enter instructions / problem statement.'); return; }
-    if (!deadline) { setError('Please select an assignment deadline.'); return; }
+  // Runs the reference solution. With `fill`, its output becomes the expected output of empty cases.
+  const check = async (fill) => {
+    setChecking(true);
     setError('');
-    setActiveTab(1);
-  };
-
-  // Tab 1 → 2 validation
-  const goToRubric = () => {
-    const activeTests = tests.filter((t) => t.input.trim() || t.output.trim());
-    if (activeTests.length === 0) { setError('Please add at least one test case with an Expected Output.'); return; }
-    const missingOutputIdx = activeTests.findIndex((t) => !t.output.trim());
-    if (missingOutputIdx !== -1) { setError(`Test case #${missingOutputIdx + 1} is missing Expected Output (stdout).`); return; }
-    setError('');
-    setActiveTab(2);
-  };
-
-  const publish = async () => {
-    setError('');
-    if (!title.trim() || !description.trim() || !deadline) {
-      setError('Please complete the Problem Specs tab before publishing.');
-      setActiveTab(0);
-      return;
-    }
-    const activeTests = tests.filter((t) => t.input.trim() || t.output.trim());
-    if (activeTests.length === 0) {
-      setError('Please add at least one test case.');
-      setActiveTab(1);
-      return;
-    }
-    if (useCustomRubric && rubric.length === 0) {
-      setError('Add at least one rubric criterion.');
-      setActiveTab(2);
-      return;
-    }
-    setBusy(true);
+    setNote('');
     try {
-      const rubricPayload = (useCustomRubric ? rubric : STANDARD_RUBRIC_PRESET).map((r) => ({
-        criterion: r.criterion,
-        description: r.description,
-        max_points: Number(r.max_points) || 0,
-        is_auto: r.is_auto ? 1 : 0,
-      }));
-      await api.createChallenge({
-        room_id: roomId,
-        title: title.trim(),
-        description: description.trim(),
-        language,
-        target_section: targetSection.trim() || 'ALL',
-        starts_at: startsAt ? toMysqlDate(startsAt) : null,
-        deadline: toMysqlDate(deadline),
-        test_cases: activeTests.map((t) => ({
-          input: t.input,
-          expected_output: t.output,
-          is_hidden: t.is_hidden ? 1 : 0,
-        })),
-        rubric: rubricPayload,
-        rubrics: rubricPayload,
+      const res = await api.runReference(f.language, solution, cases.map((c) => ({ input: c.input, expected_output: fill && !c.expected_output.trim() ? '' : c.expected_output })));
+      if (res.status !== 'ok') { setResults({}); setError(res.message); return; }
+      let filled = 0;
+      const next = cases.map((c, i) => {
+        const r = res.results[i];
+        if (fill && !c.expected_output.trim() && r.status === 'finished') { filled += 1; return { ...c, expected_output: r.actual_output.replace(/\n$/, '') }; }
+        return c;
       });
-      setPosted(true);
-      setTimeout(() => go('prof-room', { roomId }), 1200);
+      if (filled) changeCases(next);
+      setResults(Object.fromEntries(cases.map((c, i) => [c.key, fill && !c.expected_output.trim() && res.results[i].status === 'finished' ? { ...res.results[i], status: 'passed' } : res.results[i]])));
+      const bad = res.results.filter((r) => !['passed', 'finished'].includes(r.status)).length;
+      setNote(bad ? `Your solution does not match ${bad} case${bad === 1 ? '' : 's'}.` : filled ? `Filled in ${filled} expected output${filled === 1 ? '' : 's'}. Read them once to be sure.` : 'Your solution passes every case.');
     } catch (err) {
-      setError(err.message || 'Failed to post challenge');
+      setError(err.message);
     } finally {
+      setChecking(false);
+    }
+  };
+
+  const copyRubric = async (id) => {
+    if (!id) return;
+    try {
+      if (PRESETS[id]) changeRubric(withIds(PRESETS[id]));
+      else changeRubric(withIds((await api.challenge(id)).challenge.rubrics));
+    } catch (err) { setError(err.message); }
+  };
+
+  const problemIn = () => {
+    if (!f.title.trim()) return ['problem', 'Give the challenge a title.'];
+    if (!f.description.trim()) return ['problem', 'Write what the program should do.'];
+    if (!f.deadline) return ['problem', 'Choose a deadline.'];
+    if (f.starts_at && f.starts_at >= f.deadline) return ['problem', 'The opening time must be before the deadline.'];
+    const i = cases.findIndex((c) => !c.expected_output.trim());
+    if (cases.length === 0) return ['tests', 'Add at least one test case.'];
+    if (i >= 0) return ['tests', `Case ${i + 1} needs an expected output.`];
+    if (rubric.some((c) => !c.criterion.trim())) return ['grading', 'Every criterion needs a name.'];
+    if (rubric.some((c) => !(Number(c.max_points) > 0))) return ['grading', 'Every criterion needs at least 1 point.'];
+    if (rubricTotal(rubric) !== 100) return ['grading', `Points must add up to 100. They add up to ${rubricTotal(rubric)}.`];
+    return null;
+  };
+
+  const save = async () => {
+    const found = problemIn();
+    if (found) { setTab(found[0]); setError(found[1]); return; }
+    setBusy(true);
+    setError('');
+    const body = {
+      ...f,
+      title: f.title.trim(),
+      description: f.description.trim(),
+      starter_code: useStarter ? f.starter_code : '',
+      rubrics: rubric,
+      test_cases: cases.map(({ test_case_id, input, expected_output, is_hidden }) => ({ test_case_id, input, expected_output, is_hidden })),
+    };
+    try {
+      if (old) await api.updateChallenge(old.challenge_id, body);
+      else await api.createChallenge({ ...body, room_id: room.room_id });
+      leaveGuard.message = '';
+      setDirty(false);
+      go('prof-room', { roomId: room.room_id });
+    } catch (err) {
+      setError(err.message);
       setBusy(false);
     }
   };
 
-  const TABS = ['1. Problem Specs', '2. Test Cases', '3. Grading Rubric'];
+  const sections = [...new Set([...students.map((x) => x.section), f.target_section !== 'ALL' && f.target_section].filter(Boolean))];
+  const hidden = cases.filter((c) => Number(c.is_hidden)).length;
+  const noAuto = !rubric.some((c) => c.is_auto);
 
   return (
     <>
-      <button className="back-link" onClick={() => go('prof-room', { roomId })}>
-        ← Back to {roomName || 'room'}
-      </button>
-      <PageHead
-        eyebrow="New assignment"
-        title="Create challenge"
-        subtitle="Define the problem, sample vs hidden test cases, and multi-dimensional grading rubric."
-      />
-
-      {/* Tab bar */}
-      <div className="studio-tab-bar">
-        {TABS.map((label, idx) => (
-          <button
-            key={label}
-            type="button"
-            className={`studio-tab${activeTab === idx ? ' active' : ''}`}
-            onClick={() => { setError(''); setActiveTab(idx); }}
-          >
-            {label}
-            {idx === 1 && tests.length > 0 && (
-              <span className="studio-tab-badge">{tests.length}</span>
-            )}
-            {idx === 2 && rubric.length > 0 && (
-              <span className={`studio-tab-badge${totalRubricPoints === 100 ? ' valid' : ' warn'}`}>{totalRubricPoints} pts</span>
-            )}
-          </button>
-        ))}
+      <button className="back-link" onClick={() => go('prof-room', { roomId: room.room_id })}>{room.name}</button>
+      <PageHead title={old ? 'Edit challenge' : 'New challenge'} />
+      {existing?.submission_count > 0 && (
+        <Alert kind="warning">
+          {existing.submission_count} student{existing.submission_count === 1 ? ' has' : 's have'} already submitted. Their recorded results stay as they are; changes apply to new submissions and reviews.
+        </Alert>
+      )}
+      <div className="builder-nav">
+        <div className="tabs">
+          {[['problem', 'Problem'], ['tests', 'Test cases', cases.length], ['grading', 'Grading', `${rubricTotal(rubric)} points`]].map(([key, label, extra]) => (
+            <button key={key} className={tab === key ? 'active' : ''} aria-pressed={tab === key} onClick={() => setTab(key)}>{label} {extra !== undefined && <span>{extra}</span>}</button>
+          ))}
+        </div>
+        <button className="btn btn-primary" onClick={save} disabled={busy}>{busy ? 'Saving…' : old ? 'Save changes' : 'Post challenge'}</button>
       </div>
+      {error && <Alert><pre>{error}</pre></Alert>}
 
-      {error && <Alert>{error}</Alert>}
-      {posted && (
-        <div className="form-message success" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-          <span><Icon name="check" size={17} /> Challenge posted! Redirecting…</span>
-          <button type="button" className="btn btn-secondary" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => go('prof-room', { roomId })}>
-            View in Room →
-          </button>
+      {tab === 'problem' && (
+        <div className="two-col">
+          <div>
+            <Field label="Title"><input value={f.title} onChange={set('title')} autoFocus={!old} maxLength={150} /></Field>
+            <Field label="What the program should do" hint="Say what is read from input, what to print, and any limits. Visible test cases are added below this text for students.">
+              <textarea rows={14} value={f.description} onChange={set('description')} />
+            </Field>
+            <label className="check-row">
+              <input type="checkbox" checked={useStarter} onChange={(e) => { setUseStarter(e.target.checked); setDirty(true); }} />
+              <span>Give students starting code<small>Leave this off to have them write the whole program.</small></span>
+            </label>
+            {useStarter && (
+              <div className="panel code-frame short">
+                <CodeEditor ref={starter} language={f.language} initialValue={f.starter_code} onChange={(v) => changeF({ starter_code: v })} tabSize={settings.tabSize} label="Starting code" />
+              </div>
+            )}
+          </div>
+          <aside className="panel"><div className="panel-body">
+            <Field label="Language">
+              <select value={f.language} onChange={(e) => { changeF({ language: e.target.value }); setResults({}); }}>{LANGUAGES.map((l) => <option key={l}>{l}</option>)}</select>
+            </Field>
+            <Field label="Deadline" hint="Later submissions are accepted and marked late.">
+              <input type="datetime-local" value={f.deadline} onChange={set('deadline')} />
+            </Field>
+            <div className="row wrap" style={{ margin: '-4px 0 16px' }}>
+              {[['In 2 hours', () => inHours(2)], ['Tomorrow, 5 PM', () => at(1, 17)], ['In a week', () => at(7, 23, 59)]].map(([label, value]) => (
+                <button key={label} type="button" className="btn btn-secondary sm" onClick={() => changeF({ deadline: value() })}>{label}</button>
+              ))}
+            </div>
+            <Field label="Opens" optional hint={f.starts_at ? `Students cannot read it before ${fmtDate(f.starts_at)}.` : 'Opens as soon as you post it.'}>
+              <input type="datetime-local" value={f.starts_at} onChange={set('starts_at')} />
+            </Field>
+            {sections.length > 0 && (
+              <Field label="For">
+                <select value={f.target_section} onChange={set('target_section')}>
+                  <option value="ALL">Everyone in the class</option>
+                  {sections.map((x) => <option key={x} value={x}>Section {x} only</option>)}
+                </select>
+              </Field>
+            )}
+          </div></aside>
         </div>
       )}
 
-      <div className="form-card studio-tab-content">
-        {/* TAB 0 — Problem Specs */}
-        {activeTab === 0 && (
-          <section>
-            <Field label="Title" error={submitted && !title.trim() ? 'Title is required' : undefined}>
-              <input
-                type="text"
-                placeholder="e.g. Array Rotation with Two Pointers"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                autoFocus
-              />
-            </Field>
-            <div className="field" style={{ marginTop: 14 }}>
-              <span>Instructions / Problem statement</span>
-              <textarea
-                rows={8}
-                placeholder="Describe the problem, input format, constraints, and examples..."
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-              />
-              {submitted && !description.trim() && <em>Description is required</em>}
-            </div>
-            <div className="form-grid" style={{ marginTop: 14 }}>
-              <Field label="Allowed language">
-                <select value={language} onChange={(e) => setLanguage(e.target.value)}>
-                  {LANGUAGES.map((l) => <option key={l}>{l}</option>)}
-                </select>
-              </Field>
-              <Field label="Target Section" hint="Leave 'ALL' or enter specific section (e.g. BSCS 2A)">
-                <input
-                  type="text"
-                  placeholder="e.g. ALL or BSCS 2A"
-                  value={targetSection}
-                  onChange={(e) => setTargetSection(e.target.value)}
-                />
-              </Field>
-            </div>
-            <div className="form-grid" style={{ marginTop: 14 }}>
-              <Field label="Scheduled Unlock Time (Optional)" hint="Students cannot open editor until this time">
-                <input
-                  type="datetime-local"
-                  value={startsAt}
-                  onChange={(e) => setStartsAt(e.target.value)}
-                />
-              </Field>
-            </div>
-            <DeadlinePicker
-              value={deadline}
-              onChange={setDeadline}
-              error={submitted && !deadline ? 'Deadline is required' : undefined}
-            />
-            <div className="studio-tab-nav">
-              <span />
-              <button type="button" className="btn btn-primary" onClick={goToTestCases}>
-                Next Step: Test Cases →
-              </button>
-            </div>
-          </section>
-        )}
-
-        {/* TAB 1 — Test Cases */}
-        {activeTab === 1 && (
-          <section>
-            <div className="section-head" style={{ padding: '0 0 14px', border: 0 }}>
-              <div>
-                <h2 style={{ margin: '0 0 4px' }}>Test cases</h2>
-                <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>
-                  <span className="status status-success" style={{ marginRight: 8 }}><Icon name="check" size={12} /> {visibleCount} Visible Sample</span>
-                  <span className="status status-warning"><Icon name="lock" size={12} /> {hiddenCount} Sealed Hidden</span>
-                </p>
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setAiOpen(true)}>
-                  <Icon name="sparkles" size={14} /> Generate with AI
-                </button>
-                <button type="button" className="btn btn-secondary" onClick={() => setTests([...tests, { id: Date.now(), input: '', output: '', is_hidden: false }])}>
-                  <Icon name="plus" size={14} /> Add Case
-                </button>
-              </div>
-            </div>
-
-            <div className="test-edit-list">
-              {tests.map((test, i) => (
-                <div className="test-edit" key={test.id}>
-                  <div className="test-edit-head">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <strong>Test case {i + 1}</strong>
-                      <span className={`status status-${test.is_hidden ? 'warning' : 'success'}`}>
-                        <Icon name={test.is_hidden ? 'lock' : 'check'} size={12} />
-                        {test.is_hidden ? 'Sealed Hidden' : 'Visible Sample'}
-                      </span>
-                    </div>
-                    <div className="test-privacy">
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-                        <input
-                          type="checkbox"
-                          checked={test.is_hidden}
-                          onChange={(e) => setTests(tests.map((x) => (x.id === test.id ? { ...x, is_hidden: e.target.checked } : x)))}
-                        />
-                        <span>Hide from student</span>
-                      </label>
-                      {tests.length > 1 && (
-                        <button type="button" onClick={() => setTests(tests.filter((x) => x.id !== test.id))}>Remove</button>
-                      )}
-                    </div>
-                  </div>
+      {tab === 'tests' && (
+        <div className="stack">
+          <p className="muted">
+            Each case is one full run of the program. Students see the visible cases; hidden ones only count toward the score.
+            {cases.length > 0 && hidden === 0 && ' Hide at least one case so a program cannot just print the known answers.'}
+          </p>
+          <section className="panel">
+            {cases.map((c, i) => {
+              const [word, tone] = verdictOf(results[c.key]);
+              return (
+                <div className="case-edit" key={c.key}>
+                  <header>
+                    <strong>Case {i + 1}</strong>
+                    <label className="check-row" style={{ margin: 0 }}>
+                      <input type="checkbox" checked={!!Number(c.is_hidden)} onChange={(e) => patchCase(c.key, { is_hidden: e.target.checked ? 1 : 0 })} /> Hidden from students
+                    </label>
+                    <span className="grow" />
+                    {word && <span className={tone === 'pass' ? 'badge green' : 'badge red'}>{word}</span>}
+                    <button type="button" className="text-link" disabled={cases.length === 1} onClick={() => changeCases(cases.filter((x) => x.key !== c.key))}>Remove</button>
+                  </header>
                   <div className="form-grid">
-                    <div className="field">
-                      <span>Input (stdin)</span>
-                      <textarea rows={3} placeholder="e.g. 5&#10;1 2 3 4 5" value={test.input} onChange={(e) => setTests(tests.map((x) => (x.id === test.id ? { ...x, input: e.target.value } : x)))} />
-                    </div>
-                    <div className="field">
-                      <span>Expected Output (stdout)</span>
-                      <textarea rows={3} placeholder="e.g. 3 4 5 1 2" value={test.output} onChange={(e) => setTests(tests.map((x) => (x.id === test.id ? { ...x, output: e.target.value } : x)))} />
-                    </div>
+                    <Field label="Input"><textarea className="mono" rows={3} value={c.input} onChange={(e) => patchCase(c.key, { input: e.target.value })} spellCheck={false} /></Field>
+                    <Field label="Expected output"><textarea className="mono" rows={3} value={c.expected_output} onChange={(e) => patchCase(c.key, { expected_output: e.target.value })} spellCheck={false} /></Field>
                   </div>
+                  {results[c.key] && tone === 'fail' && <div style={{ marginTop: 10 }}><ResultBlocks result={results[c.key]} /></div>}
                 </div>
-              ))}
-            </div>
-
-            <div className="studio-tab-nav">
-              <button type="button" className="btn btn-secondary" onClick={() => setActiveTab(0)}>← Back</button>
-              <button type="button" className="btn btn-primary" onClick={goToRubric}>
-                Next Step: Grading Rubric →
-              </button>
-            </div>
+              );
+            })}
+            <div className="panel-body"><button type="button" className="btn btn-secondary sm" disabled={cases.length >= 50} onClick={() => changeCases([...cases, newCase({ is_hidden: 1 })])}>Add a case</button></div>
           </section>
-        )}
-
-        {/* TAB 2 — Grading Rubric */}
-        {activeTab === 2 && (
-          <section>
-            <div className="section-head" style={{ padding: '0 0 14px', border: 0 }}>
-              <div>
-                <h2 style={{ margin: '0 0 4px' }}>Grading Rubric</h2>
-                <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>Fully customizable: edit any criterion, add or delete, or reset to the standard preset.</p>
-              </div>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <label className="rubric-auto-checkbox">
-                  <input type="checkbox" checked={useCustomRubric} onChange={(e) => setUseCustomRubric(e.target.checked)} />
-                  <span>Use Custom Rubric</span>
-                </label>
-                <span className={`rubric-total-badge${totalRubricPoints === 100 ? ' valid' : ' warning'}`}>
-                  Total: <b>{totalRubricPoints} / 100 pts</b>
-                </span>
-                {useCustomRubric && (
-                  <>
-                    <button type="button" className="btn btn-secondary" onClick={loadStandardPreset}>
-                      <Icon name="sparkles" size={14} /> Reset to Standard (60/20/10/10)
-                    </button>
-                    <button type="button" className="btn btn-secondary" onClick={addCriterion}>
-                      <Icon name="plus" size={14} /> Add Criterion
-                    </button>
-                  </>
-                )}
+          <section className="panel" style={{ overflow: 'hidden' }}>
+            <div className="section-head">
+              <div><h2>Check with your own solution</h2><p>Only used to test the cases. Students never see it and it is not saved.</p></div>
+              <div className="row wrap">
+                <button type="button" className="btn btn-secondary sm" disabled={checking || !solution.trim()} onClick={() => check(true)}>Fill empty outputs</button>
+                <button type="button" className="btn btn-secondary sm" disabled={checking || !solution.trim()} onClick={() => check(false)}>{checking ? 'Running…' : 'Check all cases'}</button>
               </div>
             </div>
-
-            {!useCustomRubric && (
-              <p style={{ color: 'var(--muted)', fontSize: 13, margin: '0 0 8px' }}>
-                The standard CS Lab rubric (60/20/10/10) will be applied. Toggle "Use Custom Rubric" to edit.
-              </p>
-            )}
-
-            <div className="rubric-builder-list" style={useCustomRubric ? undefined : { display: 'none' }}>
-              {rubric.map((r, idx) => (
-                <div className="rubric-row-edit" key={r.id}>
-                  <div className="rubric-row-head">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1 }}>
-                      <span className="rubric-index-badge">{idx + 1}</span>
-                      <input type="text" className="rubric-title-input" value={r.criterion} onChange={(e) => updateCriterion(r.id, 'criterion', e.target.value)} placeholder="Criterion title" />
-                    </div>
-                    <div className="rubric-row-actions">
-                      <label className="rubric-auto-checkbox">
-                        <input type="checkbox" checked={r.is_auto} onChange={(e) => updateCriterion(r.id, 'is_auto', e.target.checked)} />
-                        <span>Auto-calculated</span>
-                      </label>
-                      <div className="rubric-points-input-wrap">
-                        <input type="number" min={0} max={100} value={r.max_points} onChange={(e) => updateCriterion(r.id, 'max_points', Number(e.target.value))} />
-                        <span>pts</span>
-                      </div>
-                      <button type="button" className="btn-text-danger" onClick={() => removeCriterion(r.id)} aria-label="Remove criterion">
-                        <Icon name="x" size={14} />
-                      </button>
-                    </div>
-                  </div>
-                  <textarea className="rubric-desc-input" rows={2} value={r.description} onChange={(e) => updateCriterion(r.id, 'description', e.target.value)} placeholder="Evaluation guidelines for this criterion..." />
-                </div>
-              ))}
-            </div>
-
-            <div className="studio-tab-nav">
-              <button type="button" className="btn btn-secondary" onClick={() => setActiveTab(1)}>← Back</button>
-            </div>
+            {note && <p className="panel-body" role="status" style={{ padding: '10px 18px' }}>{note}</p>}
+            <div className="code-frame short"><CodeEditor language={f.language} initialValue={solution} onChange={setSolution} tabSize={settings.tabSize} label="Your solution" /></div>
           </section>
-        )}
-      </div>
-
-      {/* Persistent Publish Action Bar */}
-      <div className="studio-publish-bar">
-        <div className="studio-publish-status">
-          {title.trim() ? <span className="studio-pub-check"><Icon name="check" size={13} /> Title set</span> : <span className="studio-pub-todo">Title missing</span>}
-          {tests.filter((t) => t.output.trim()).length > 0 ? <span className="studio-pub-check"><Icon name="check" size={13} /> {tests.length} test cases</span> : <span className="studio-pub-todo">No test cases</span>}
-          <span className={totalRubricPoints === 100 ? 'studio-pub-check' : 'studio-pub-todo'}><Icon name={totalRubricPoints === 100 ? 'check' : 'warning'} size={13} /> Rubric: {totalRubricPoints} pts</span>
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
-          <button type="button" className="btn btn-secondary" onClick={() => go('prof-room', { roomId })}>Cancel</button>
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={publish}>
-            <Icon name="check" size={14} /> {busy ? 'Publishing…' : 'Publish Challenge'}
-          </button>
-        </div>
-      </div>
+      )}
 
-      {aiOpen && (
-        <AiTestCasesModal
-          title={title}
-          description={description}
-          language={language}
-          onClose={() => setAiOpen(false)}
-          onApply={applyAiCases}
-        />
+      {tab === 'grading' && (
+        <div className="stack">
+          <div className="row wrap" style={{ justifyContent: 'space-between' }}>
+            <p className="muted" style={{ maxWidth: '62ch' }}>Students read this before they start, and you score from it after they submit.</p>
+            <select aria-label="Start from another rubric" style={{ width: 'auto' }} value="" onChange={(e) => copyRubric(e.target.value)}>
+              <option value="">Start from…</option>
+              <optgroup label="Basic">{Object.keys(PRESETS).map((name) => <option key={name}>{name}</option>)}</optgroup>
+              {others.length > 0 && <optgroup label="Another challenge in this class">{others.map((c) => <option key={c.challenge_id} value={c.challenge_id}>{c.title}</option>)}</optgroup>}
+            </select>
+          </div>
+          {noAuto && <Alert kind="warning">No criterion is scored by tests, so passing them will not add points by itself.</Alert>}
+          <RubricEditor rubric={rubric} onChange={changeRubric} />
+        </div>
       )}
     </>
   );

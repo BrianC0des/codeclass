@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 PORT="${PORT:-8080}"
-WORKERS="${WORKERS:-8}"
+WORKERS="${WORKERS:-24}"
 
 if [[ ! -f "public/dist/index.html" ]]; then
   echo "Error: public/dist/index.html not found. Build frontend first:"

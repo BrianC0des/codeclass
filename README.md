@@ -71,7 +71,7 @@ Use the `./coderoom` CLI for one-command setup and startup:
    ./coderoom check
    ```
 
-3. **Start the multi-worker LAN server** (auto-initializes DB/env if needed and binds to `0.0.0.0:8000` with 8 concurrent PHP workers):
+3. **Start the multi-worker LAN server** (auto-initializes DB/env if needed and binds to `0.0.0.0:8080` with 24 concurrent PHP workers):
    ```bash
    ./coderoom start
    ```
@@ -90,6 +90,15 @@ cd frontend
 npm install
 npm run dev      # Local Vite dev server on localhost:5173
 npm run build    # Compiles bundle directly to ../public/dist
+```
+
+### 5. Tests
+
+Both suites rebuild a separate `coderoom_test` database and never touch `coderoom`. MySQL and the three compiler images must be available.
+
+```bash
+php tests/api_test.php              # API and grader
+cd frontend && npm run test:e2e     # build, then browser tests at three screen sizes
 ```
 
 ---

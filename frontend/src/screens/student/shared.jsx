@@ -1,48 +1,46 @@
-import { api } from '../../api.js';
+import { Badge, StatusBadge, Paginated, fmtDate, fromNow, isPast } from '../../components.jsx';
 
-export const list = (x, key) => (Array.isArray(x) ? x : x?.[key] || []);
+// A challenge is done once it has been submitted.
+export const isDone = (c) => !!c.submission_id && !!c.status && c.status !== 'in_progress';
+export const isMissing = (c) => !isDone(c) && isPast(c.deadline);
+export const isSealed = (c) => !!c.starts_at && !isPast(c.starts_at);
+export const byDeadline = (a, b) => String(a.deadline).localeCompare(String(b.deadline));
 
-export const PROGRAMS = ['BSCS', 'BSIT', 'ACT-AD', 'ACT-NT'];
-
-export const BANNER_THEMES = [
-  { bg: 'linear-gradient(135deg, #10b981 0%, #047857 100%)', code: 'emerald' },
-  { bg: 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)', code: 'blue' },
-  { bg: 'linear-gradient(135deg, #6366f1 0%, #4338ca 100%)', code: 'indigo' },
-  { bg: 'linear-gradient(135deg, #475569 0%, #1e293b 100%)', code: 'slate' },
-];
-
-
-export const STANDARD_RUBRIC_FALLBACK = [
-  { criterion: 'Automated Test Case Correctness', description: 'Evaluated automatically against all public sample and sealed test cases.', max_points: 60, is_auto: true },
-  { criterion: 'Algorithm Efficiency & Performance', description: 'Optimal time and space complexity, efficient data structures, avoiding quadratic recursion.', max_points: 20, is_auto: false },
-  { criterion: 'Code Structure & Formatting', description: 'Clean functional decomposition, naming conventions, indentation, and readability.', max_points: 10, is_auto: false },
-  { criterion: 'Edge Case & Error Handling', description: 'Defensive validation against null pointers, empty data structures, and boundary limits.', max_points: 10, is_auto: false },
-];
-
-
-// ---------------------------------------------------------------------------
-// Shared helpers
-// ---------------------------------------------------------------------------
-export const isArchived = (r) => Number(r?.is_archived) === 1 || r?.is_archived === true;
-
-export const roomKey = (r) => r?.room_id ?? r?.id;
-
-export const cid = (c) => c?.challenge_id ?? c?.id;
-
-export const uniqSorted = (...lists) => [...new Set(lists.flat().filter(Boolean))].sort();
-
-export const EMPTY_FILTERS = { program: '', schoolYear: '', semester: '', yearLevel: '', section: '' };
-
-
-// A challenge counts as finished once a submission exists and it has left the draft states.
-export const isDone = (c) => !!c?.submission_id && !!c.status && !['in_progress', 'not_started'].includes(c.status);
-
-export const isMissing = (c) => !isDone(c) && !!c?.deadline && new Date(c.deadline).getTime() < Date.now();
-
-export const byDeadline = (a, b) => (new Date(a.deadline).getTime() || Infinity) - (new Date(b.deadline).getTime() || Infinity);
-
-
-export async function leaveRoomById(room) {
-  if (!api.leaveRoom) throw new Error('Leaving classes is not available yet: the API has no leave endpoint.');
-  return api.leaveRoom(roomKey(room));
+export function WorkList({ items, go, showClass = false, empty }) {
+  if (items.length === 0) return <div className="panel">{empty}</div>;
+  return (
+    <div className="panel">
+      <Paginated items={items}>{(page) => (
+        <ul className="list">
+          {page.map((c) => {
+            const done = isDone(c);
+            const open = () => (done ? go('result', { submissionId: c.submission_id }) : go('editor', { challengeId: c.challenge_id }));
+            return (
+              <li key={c.challenge_id}>
+                <div className="list-row">
+                  <div className="grow">
+                    <button type="button" className="title" onClick={open}>{c.title}</button>
+                    <small>
+                      {[showClass && c.room_name, c.language].filter(Boolean).join(' · ')}
+                      {' · '}
+                      {isSealed(c) ? `Opens ${fmtDate(c.starts_at)}`
+                        : <span className={isMissing(c) ? 'late' : ''}>{isPast(c.deadline) ? 'Was due' : 'Due'} {fmtDate(c.deadline)}{!done && ` (${fromNow(c.deadline)})`}</span>}
+                    </small>
+                  </div>
+                  <div className="side">
+                    {c.status === 'reviewed' && <strong className="num">{c.final_score} / 100</strong>}
+                    {isSealed(c) ? <Badge>Not open yet</Badge> : isMissing(c) ? <Badge tone="red">Missing</Badge> : <StatusBadge status={c.status || 'not_started'} />}
+                    <button type="button" className={`btn sm ${done || isSealed(c) ? 'btn-secondary' : 'btn-primary'}`} onClick={open}>
+                      {done ? 'View result' : isSealed(c) ? 'Details' : c.status === 'in_progress' ? 'Continue' : 'Start'}
+                    </button>
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}</Paginated>
+    </div>
+  );
 }
+

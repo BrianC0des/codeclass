@@ -1,27 +1,23 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
 import {
-  Loading, fullName, Modal, Alert, Field, Icon, Empty, PageHead, useLoad, ConfirmProvider, useConfirm,
+  Loading, fullName, Modal, Alert, Field, Icon, PageHead, ConfirmProvider, useConfirm, leaveGuard, PasswordInput,
 } from './components.jsx';
 import { SignIn, SignUp, VerifyEmail, ForgotPassword } from './screens/Auth.jsx';
 import { Landing } from './screens/Landing.jsx';
 
-// Role workspaces are code-split: visitors on Landing / auth never download CodeMirror or the
-// professor / admin dashboards. All lazy components from one barrel share a single chunk.
+// Each role's screens load separately, so visitors never download the editor or admin pages.
 const lazyNamed = (loader, name) => lazy(() => loader().then((m) => ({ default: m[name] })));
 const loadStudent = () => import('./screens/Student.jsx');
 const loadProfessor = () => import('./screens/Professor.jsx');
 const loadAdmin = () => import('./screens/Admin.jsx');
 const StudentDashboard = lazyNamed(loadStudent, 'StudentDashboard');
-const StudentRooms = lazyNamed(loadStudent, 'StudentRooms');
+const StudentArchived = lazyNamed(loadStudent, 'StudentArchived');
+const StudentTodo = lazyNamed(loadStudent, 'StudentTodo');
 const StudentRoomView = lazyNamed(loadStudent, 'StudentRoomView');
 const ChallengeEditor = lazyNamed(loadStudent, 'ChallengeEditor');
 const ResultView = lazyNamed(loadStudent, 'ResultView');
-const StudentTodo = lazyNamed(loadStudent, 'StudentTodo');
-const StudentArchived = lazyNamed(loadStudent, 'StudentArchived');
 const ProfDashboard = lazyNamed(loadProfessor, 'ProfDashboard');
-const ProfRooms = lazyNamed(loadProfessor, 'ProfRooms');
 const ProfRoomView = lazyNamed(loadProfessor, 'ProfRoomView');
 const CreateChallenge = lazyNamed(loadProfessor, 'CreateChallenge');
 const SubmissionsList = lazyNamed(loadProfessor, 'SubmissionsList');
@@ -32,74 +28,78 @@ const ManageUsers = lazyNamed(loadAdmin, 'ManageUsers');
 const AddProfessorScreen = lazyNamed(loadAdmin, 'AddProfessorScreen');
 const SchoolSubscriptions = lazyNamed(loadAdmin, 'SchoolSubscriptions');
 
-// Streamlined navigation: Home replaces the old Dashboard / My rooms split.
-// The enrolled / teaching room quick-jump list is rendered separately in the sidebar.
-const NAV_TOP = {
+// URL segment -> [screen, name of the id in the URL]. "#/class/4/people" opens the class with tab "people".
+const ROUTES = {
+  student: {
+    home: ['student-dashboard'],
+    todo: ['todo'],
+    archived: ['archived'],
+    settings: ['settings'],
+    class: ['student-room', 'roomId'],
+    challenge: ['editor', 'challengeId'],
+    result: ['result', 'submissionId'],
+  },
+  professor: {
+    home: ['prof-dashboard'],
+    submissions: ['submissions'],
+    archived: ['archived'],
+    settings: ['settings'],
+    class: ['prof-room', 'roomId'],
+    'new-challenge': ['create-challenge', 'roomId'],
+    'edit-challenge': ['edit-challenge', 'challengeId'],
+    review: ['review', 'submissionId'],
+  },
+  admin: {
+    home: ['admin-overview'],
+    schools: ['subscriptions'],
+    users: ['admin-users'],
+    'new-professor': ['add-professor'],
+    settings: ['settings'],
+  },
+};
+
+const NAV = {
   student: [
-    { label: 'Home', page: 'student-dashboard', icon: 'home' },
-    { label: 'To-do', page: 'todo', icon: 'todo' },
+    ['student-dashboard', 'Classes', 'home'],
+    ['todo', 'To-do', 'todo'],
+    ['archived', 'Archived classes', 'archive'],
+    ['settings', 'Settings', 'settings'],
   ],
   professor: [
-    { label: 'Home', page: 'prof-dashboard', icon: 'home' },
-    { label: 'Submissions', page: 'submissions', icon: 'file' },
+    ['prof-dashboard', 'Classes', 'home'],
+    ['submissions', 'Submissions', 'file'],
+    ['archived', 'Archived classes', 'archive'],
+    ['settings', 'Settings', 'settings'],
   ],
   admin: [
-    { label: 'Overview', page: 'admin-overview', icon: 'grid' },
-    { label: 'School Subscriptions', page: 'subscriptions', icon: 'building' },
-    { label: 'Manage Users', page: 'admin-users', icon: 'users' },
+    ['admin-overview', 'Overview', 'grid'],
+    ['admin-users', 'People', 'users'],
+    ['subscriptions', 'Schools', 'building'],
+    ['settings', 'Settings', 'settings'],
   ],
 };
 
-const NAV_BOTTOM = {
-  student: [
-    { label: 'Archived classes', page: 'archived', icon: 'archive' },
-    { label: 'Settings', page: 'settings', icon: 'settings' },
-  ],
-  professor: [
-    { label: 'Archived classes', page: 'archived', icon: 'archive' },
-    { label: 'Settings', page: 'settings', icon: 'settings' },
-  ],
-  admin: [
-    { label: 'Settings', page: 'settings', icon: 'settings' },
-  ],
-};
+const PARENT = { editor: 'todo', result: 'todo', review: 'submissions', 'add-professor': 'admin-users' };
 
-function homeFor(role) {
-  if (role === 'admin') return 'admin-overview';
-  return role === 'professor' ? 'prof-dashboard' : 'student-dashboard';
+const roleOf = (u) => (u?.is_admin ? 'admin' : u?.role === 'professor' ? 'professor' : 'student');
+
+function hashFor(role, name, params = {}) {
+  const hit = Object.entries(ROUTES[role]).find(([, [screen]]) => screen === name);
+  if (!hit) return '#/home';
+  const [segment, [, idKey]] = hit;
+  return ['#', segment, idKey && params[idKey], params.tab].filter(Boolean).join('/');
 }
 
-const PARENT = {
-  'student-rooms': 'student-dashboard',
-  'student-room': 'student-dashboard',
-  editor: 'todo',
-  result: 'todo',
-  'prof-rooms': 'prof-dashboard',
-  'prof-room': 'prof-dashboard',
-  'create-challenge': 'prof-dashboard',
-  review: 'submissions',
-  'add-professor': 'admin-users',
-};
+function viewFrom(role, hash) {
+  const [, segment = 'home', a, b] = hash.split('/');
+  const route = ROUTES[role][segment];
+  if (!route || (route[1] && !/^\d+$/.test(a || ''))) return { name: ROUTES[role].home[0], params: {} };
+  return { name: route[0], params: route[1] ? { [route[1]]: Number(a), tab: b } : {} };
+}
 
-const PAGE_LABEL = {
-  'admin-overview': 'Overview',
-  'admin-users': 'Manage users',
-  'add-professor': 'Add professor',
-  'prof-dashboard': 'Dashboard',
-  'prof-rooms': 'Rooms',
-  'student-dashboard': 'Dashboard',
-  'student-rooms': 'My rooms',
-  todo: 'To-do',
-  archived: 'Archived classes',
-  settings: 'Settings',
-  subscriptions: 'School Subscriptions',
-  submissions: 'Submissions',
-  'student-room': 'Room details',
-  'prof-room': 'Room management',
-  editor: 'Code lab',
-  result: 'Submission result',
-  'create-challenge': 'Create challenge',
-  review: 'Submission review',
+const store = {
+  get: (key, fallback = '') => { try { return window.localStorage.getItem(key) ?? fallback; } catch { return fallback; } },
+  set: (key, value) => { try { window.localStorage.setItem(key, value); } catch { /* storage unavailable */ } },
 };
 
 const list = (x, key) => (Array.isArray(x) ? x : x?.[key] || []);
@@ -107,616 +107,352 @@ const list = (x, key) => (Array.isArray(x) ? x : x?.[key] || []);
 function AppInner() {
   const askConfirm = useConfirm();
   const [user, setUser] = useState(undefined);
-  const [authView, setAuthView] = useState(() => (window.location.hash === '#signup' ? 'signup' : 'signin'));
-  const [authModalOpen, setAuthModalOpen] = useState(() => window.location.hash === '#signup' || window.location.hash === '#signin');
+  const [authView, setAuthView] = useState('signin');
+  const [authOpen, setAuthOpen] = useState(() => ['#signup', '#signin'].includes(window.location.hash));
   const [pendingEmail, setPendingEmail] = useState('');
   const [pendingDevOtp, setPendingDevOtp] = useState(null);
   const [authFlash, setAuthFlash] = useState('');
-  const [view, setView] = useState({ name: '', params: {} });
-  const [termData, setTermData] = useState(null);
+  const [hash, setHash] = useState(window.location.hash);
+  const [term, setTerm] = useState(null);
   const [editingTerm, setEditingTerm] = useState(false);
-  const [sidebarRooms, setSidebarRooms] = useState([]);
-  const [roomsCollapsed, setRoomsCollapsed] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    try { return window.localStorage.getItem('coderoom.sidebarCollapsed') === '1'; } catch { return false; }
-  });
-  const [avatarColor, setAvatarColor] = useState(() => {
-    try { return window.localStorage.getItem('coderoom.avatarColor') || ''; } catch { return ''; }
-  });
+  const [rooms, setRooms] = useState([]);
+  const [collapsed, setCollapsed] = useState(() => store.get('coderoom.sidebarCollapsed') === '1');
+  const [navOpen, setNavOpen] = useState(false);
+  const [avatarColor, setAvatarColor] = useState(() => store.get('coderoom.avatarColor'));
   const [editorSettings, setEditorSettings] = useState(loadSettings);
-
-  const updateEditorSettings = (next) => {
-    setEditorSettings(next);
-    try { window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
-  };
-
-  const toggleSidebar = () => {
-    setSidebarCollapsed((prev) => {
-      const next = !prev;
-      try { window.localStorage.setItem('coderoom.sidebarCollapsed', next ? '1' : '0'); } catch { /* storage unavailable */ }
-      return next;
-    });
-  };
-
-  const changeAvatarColor = (color) => {
-    setAvatarColor(color);
-    try { window.localStorage.setItem('coderoom.avatarColor', color); } catch { /* storage unavailable */ }
-  };
+  const role = roleOf(user);
+  const roleRef = useRef(role);
+  roleRef.current = role;
 
   useEffect(() => {
     const onHash = () => {
-      if (window.location.hash === '#signup') {
-        setAuthView('signup');
-        setAuthModalOpen(true);
-      } else if (window.location.hash === '#signin') {
-        setAuthView('signin');
-        setAuthModalOpen(true);
+      const next = window.location.hash;
+      if (next === '#signup' || next === '#signin') {
+        setAuthView(next.slice(1));
+        setAuthOpen(true);
       }
+      setHash(next);
+      setNavOpen(false);
+      window.scrollTo(0, 0);
     };
+    if (window.location.hash === '#signup') setAuthView('signup');
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
-  const reloadTerm = useCallback(() => {
-    api.academicTerm().then(setTermData).catch(() => {});
-  }, []);
-
+  const reloadTerm = useCallback(() => { api.academicTerm().then(setTerm).catch(() => {}); }, []);
   const reloadRooms = useCallback(() => {
     api.rooms()
-      .then((res) => setSidebarRooms(
-        list(res, 'rooms').filter((r) => !(Number(r?.is_archived) === 1 || r?.is_archived === true)),
-      ))
+      .then((res) => setRooms(list(res, 'rooms').filter((r) => !Number(r.is_archived))))
       .catch(() => {});
   }, []);
 
-  // Keep the sidebar room list in sync after join / leave / archive / delete.
   useEffect(() => {
     window.addEventListener('coderoom:rooms-changed', reloadRooms);
     return () => window.removeEventListener('coderoom:rooms-changed', reloadRooms);
   }, [reloadRooms]);
 
-  const go = useCallback((name, params = {}) => {
-    setView({ name, params });
-    window.scrollTo(0, 0);
-  }, []);
-
-  // Opens the code editor for a challenge. Fetches full details first when the
-  // list payload lacks test cases / starter code, so "Solve Now" always opens cleanly.
-  const handleOpenChallenge = useCallback(async (challenge) => {
-    const id = challenge?.challenge_id ?? challenge?.id;
-    if (id == null) return;
-    const loaded = challenge && (challenge.test_cases || challenge.starter_code !== undefined);
-    if (!loaded) {
-      try { await api.challenge(id); } catch (err) { console.warn('Challenge preload failed:', err); }
-    }
-    go('editor', { challengeId: id });
-  }, [go]);
-
-  useEffect(() => {
-    api.me()
-      .then((res) => {
-        const u = res.user || res;
-        setUser(u);
-        const userRole = u.is_admin ? 'admin' : u.role === 'professor' ? 'professor' : 'student';
-        go(homeFor(userRole));
-        reloadTerm();
-        reloadRooms();
-      })
-      .catch(() => setUser(null));
-  }, [go, reloadTerm, reloadRooms]);
-
-  const onAuthed = (u) => {
+  const start = useCallback((u) => {
     setUser(u);
-    const userRole = u.is_admin ? 'admin' : u.role === 'professor' ? 'professor' : 'student';
-    go(homeFor(userRole));
     reloadTerm();
     reloadRooms();
-  };
+  }, [reloadTerm, reloadRooms]);
+
+  useEffect(() => {
+    api.me().then((res) => start(res.user || res)).catch(() => setUser(null));
+  }, [start]);
+
+  const go = useCallback(async (name, params = {}, { replace = false } = {}) => {
+    if (leaveGuard.message) {
+      const ok = await askConfirm({ title: 'Leave without saving?', message: leaveGuard.message, confirmLabel: 'Leave', cancelLabel: 'Stay', tone: 'danger' });
+      if (!ok) return;
+      leaveGuard.message = '';
+    }
+    const next = hashFor(roleRef.current, name, params);
+    if (replace) window.location.replace(next);
+    else window.location.hash = next;
+  }, [askConfirm]);
 
   const logout = async () => {
-    try { await api.logout(); } catch { /* session */ }
+    const ok = await askConfirm({ title: 'Sign out?', message: leaveGuard.message || 'You will need to sign in again to continue.', confirmLabel: 'Sign out' });
+    if (!ok) return;
+    leaveGuard.message = '';
+    try { await api.logout(); } catch { /* the session may already be gone */ }
     setUser(null);
+    setRooms([]);
     setAuthView('signin');
-    setAuthModalOpen(false);
+    setAuthOpen(false);
+    window.location.hash = '';
   };
 
-  const requestLogout = async () => {
-    const ok = await askConfirm({
-      title: 'Sign out?',
-      message: 'You will need to sign in again to continue.',
-      confirmLabel: 'Sign out',
-    });
-    if (ok) logout();
-  };
+  if (user === undefined) return <Loading text="Opening CodeRoom…" />;
 
-  if (user === undefined) return <Loading text="Starting CodeRoom…" />;
-
-  // PHASE 4: Full-bleed Landing Page with Auth Modal Overlay
   if (!user) {
-    const handleNeedVerify = (email, devOtpHint = null) => {
-      setPendingEmail(email);
-      setPendingDevOtp(devOtpHint);
-      setAuthView('verify');
-      setAuthModalOpen(true);
+    const close = () => {
+      setAuthOpen(false);
+      if (window.location.hash) window.history.replaceState(null, '', window.location.pathname);
     };
-
+    const onAuthed = (u) => {
+      setAuthOpen(false);
+      if (!window.location.hash.startsWith('#/')) window.location.hash = '#/home';
+      start(u);
+    };
+    const needVerify = (email, devOtp = null) => {
+      setPendingEmail(email);
+      setPendingDevOtp(devOtp);
+      setAuthView('verify');
+    };
     return (
-      <div className="landing-wrap">
-        <Landing
-          onOpenAuth={(targetView = 'signin') => {
-            setAuthView(targetView);
-            setAuthModalOpen(true);
-          }}
-        />
-
-        <AnimatePresence>
-          {authModalOpen && (
-            <motion.div
-              className="modal-backdrop auth-overlay-backdrop"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.16 }}
-              onMouseDown={(e) => e.target === e.currentTarget && setAuthModalOpen(false)}
-            >
-              <motion.div
-                className="auth-modal-dialog"
-                initial={{ opacity: 0, y: 14, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 14, scale: 0.98 }}
-                transition={{ duration: 0.18, ease: 'easeOut' }}
-              >
-                {authView === 'verify' && (
-                  <VerifyEmail
-                    email={pendingEmail}
-                    initialDevOtp={pendingDevOtp}
-                    onAuthed={(u) => { setAuthModalOpen(false); onAuthed(u); }}
-                    switchToSignIn={() => setAuthView('signin')}
-                    onClose={() => setAuthModalOpen(false)}
-                  />
-                )}
-                {authView === 'forgot' && (
-                  <ForgotPassword
-                    switchToSignIn={() => setAuthView('signin')}
-                    onResetSuccess={(msg) => {
-                      setAuthFlash(msg);
-                      setAuthView('signin');
-                    }}
-                    onClose={() => setAuthModalOpen(false)}
-                  />
-                )}
-                {authView === 'signin' && (
-                  <SignIn
-                    onAuthed={(u) => { setAuthModalOpen(false); onAuthed(u); }}
-                    switchToSignUp={() => { setAuthFlash(''); setAuthView('signup'); }}
-                    switchToForgot={() => { setAuthFlash(''); setAuthView('forgot'); }}
-                    onNeedVerify={handleNeedVerify}
-                    flashMessage={authFlash}
-                    onClose={() => setAuthModalOpen(false)}
-                  />
-                )}
-                {authView === 'signup' && (
-                  <SignUp
-                    switchToSignIn={() => setAuthView('signin')}
-                    onNeedVerify={handleNeedVerify}
-                    onClose={() => setAuthModalOpen(false)}
-                  />
-                )}
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
+      <>
+        <Landing onOpenAuth={(view = 'signin') => { setAuthView(view); setAuthOpen(true); }} />
+        {authOpen && (
+          <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+            <div className="auth-modal-dialog" role="dialog" aria-modal="true" aria-label="CodeRoom account">
+              {authView === 'signin' && (
+                <SignIn
+                  onAuthed={onAuthed}
+                  switchToSignUp={() => { setAuthFlash(''); setAuthView('signup'); }}
+                  switchToForgot={() => { setAuthFlash(''); setAuthView('forgot'); }}
+                  onNeedVerify={needVerify}
+                  flashMessage={authFlash}
+                  onClose={close}
+                />
+              )}
+              {authView === 'signup' && <SignUp switchToSignIn={() => setAuthView('signin')} onNeedVerify={needVerify} onClose={close} />}
+              {authView === 'verify' && (
+                <VerifyEmail email={pendingEmail} initialDevOtp={pendingDevOtp} onAuthed={onAuthed} switchToSignIn={() => setAuthView('signin')} onClose={close} />
+              )}
+              {authView === 'forgot' && (
+                <ForgotPassword
+                  switchToSignIn={() => setAuthView('signin')}
+                  onResetSuccess={(msg) => { setAuthFlash(msg); setAuthView('signin'); }}
+                  onClose={close}
+                />
+              )}
+            </div>
+          </div>
+        )}
+      </>
     );
   }
 
-  const activeRole = user.is_admin ? 'admin' : user.role === 'professor' ? 'professor' : 'student';
-  const roleLabel = activeRole === 'admin' ? 'Administrator' : activeRole === 'professor' ? 'Professor · Admin' : 'Student';
-  const displayRoleLabel = activeRole === 'admin' ? 'Admin' : activeRole === 'professor' ? 'Professor' : 'Student';
-  const canEditTerm = activeRole === 'admin' || activeRole === 'professor';
-  const initials = `${user.first_name?.[0] || 'E'}${user.last_name?.[0] || 'T'}`.toUpperCase();
-  const termYear = termData?.active_school_year || '2026-2027';
-  const termSemester = termData?.active_semester || '1st Semester';
-  const termSemShort = termSemester.replace(/\s*Semester/i, ' Sem');
-  const navTop = NAV_TOP[activeRole] || NAV_TOP.student;
-  const navBottom = NAV_BOTTOM[activeRole] || NAV_BOTTOM.student;
-  const active = PARENT[view.name] || view.name;
-  const currentPageLabel = PAGE_LABEL[view.name] || 'Overview';
-  const roomColors = ['#10b981', '#3b82f6', '#6366f1', '#8b5cf6', '#ec4899', '#f59e0b'];
-
+  const view = viewFrom(role, hash);
   const p = view.params;
-  const props = { user, go, openChallenge: handleOpenChallenge, editorSettings };
+  const props = { user, go, editorSettings };
+  const initials = `${user.first_name?.[0] || ''}${user.last_name?.[0] || ''}`.toUpperCase();
+  const updateSettings = (next) => { setEditorSettings(next); store.set(SETTINGS_KEY, JSON.stringify(next)); };
+
   const screens = {
-    'student-dashboard': <StudentDashboard {...props} />,
-    'student-rooms': <StudentRooms {...props} />,
-    'student-room': <StudentRoomView {...props} roomId={p.roomId} />,
-    editor: <ChallengeEditor {...props} challengeId={p.challengeId} />,
-    result: <ResultView {...props} submissionId={p.submissionId} />,
-    'prof-dashboard': <ProfDashboard {...props} />,
-    'prof-rooms': <ProfRooms {...props} />,
-    'prof-room': <ProfRoomView {...props} roomId={p.roomId} />,
-    'create-challenge': <CreateChallenge {...props} roomId={p.roomId} roomName={p.roomName} />,
-    submissions: <SubmissionsList {...props} />,
-    review: <ReviewScreen {...props} submissionId={p.submissionId} />,
-    'admin-overview': <AdminOverview {...props} />,
-    'admin-users': <ManageUsers {...props} />,
-    'add-professor': <AddProfessorScreen {...props} />,
-    subscriptions: <SchoolSubscriptions {...props} />,
-    todo: <StudentTodo {...props} />,
-    archived: activeRole === 'professor' ? <ProfArchived {...props} /> : <StudentArchived {...props} />,
-    settings: (
+    'student-dashboard': () => <StudentDashboard {...props} />,
+    'student-room': () => <StudentRoomView {...props} roomId={p.roomId} tab={p.tab} />,
+    editor: () => <ChallengeEditor {...props} challengeId={p.challengeId} onSettingsChange={updateSettings} />,
+    result: () => <ResultView {...props} submissionId={p.submissionId} />,
+    todo: () => <StudentTodo {...props} />,
+    'prof-dashboard': () => <ProfDashboard {...props} term={term} />,
+    'prof-room': () => <ProfRoomView {...props} roomId={p.roomId} tab={p.tab} />,
+    'create-challenge': () => <CreateChallenge {...props} roomId={p.roomId} />,
+    'edit-challenge': () => <CreateChallenge {...props} challengeId={p.challengeId} />,
+    submissions: () => <SubmissionsList {...props} />,
+    review: () => <ReviewScreen {...props} submissionId={p.submissionId} />,
+    'admin-overview': () => <AdminOverview {...props} />,
+    'admin-users': () => <ManageUsers {...props} />,
+    'add-professor': () => <AddProfessorScreen {...props} />,
+    subscriptions: () => <SchoolSubscriptions {...props} />,
+    archived: () => (role === 'professor' ? <ProfArchived {...props} /> : <StudentArchived {...props} />),
+    settings: () => (
       <SettingsScreen
         user={user}
-        role={activeRole}
-        displayRoleLabel={displayRoleLabel}
+        role={role}
         avatarColor={avatarColor}
-        onAvatarColor={changeAvatarColor}
+        onAvatarColor={(c) => { setAvatarColor(c); store.set('coderoom.avatarColor', c); }}
         onProfileSaved={(patch) => setUser((u) => ({ ...u, ...patch }))}
         settings={editorSettings}
-        onSettingsChange={updateEditorSettings}
+        onSettingsChange={updateSettings}
       />
     ),
   };
+  const screen = (
+    <Suspense fallback={<Loading />}>
+      <div key={`${view.name}-${p.roomId || ''}-${p.challengeId || ''}-${p.submissionId || ''}`}>{screens[view.name]()}</div>
+    </Suspense>
+  );
+
+  // The coding workspace takes the whole window.
+  if (view.name === 'editor') return screen;
+
+  const active = PARENT[view.name] || view.name;
+  const roomScreen = role === 'professor' ? 'prof-room' : 'student-room';
+  const termLabel = term ? `${term.active_semester}, ${term.active_school_year}` : '';
+  const toggleNav = () => setCollapsed((c) => { store.set('coderoom.sidebarCollapsed', c ? '0' : '1'); return !c; });
 
   return (
-    <div className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
-      <aside className={`sidebar ${sidebarCollapsed ? 'collapsed' : ''}`}>
-        <div className="side-brand">
-          <button
-            type="button"
-            className="sidebar-toggle"
-            onClick={toggleSidebar}
-            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-expanded={!sidebarCollapsed}
-            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          >
-            <Icon name="menu" size={20} />
-          </button>
-          <div className="brand-mark">&lt;/&gt;</div>
-          <span className="brand-name">CodeRoom</span>
-        </div>
-
-        <nav>
-          <p className="nav-section-label">Workspace</p>
-          {navTop.map((item) => (
-            <button
-              key={item.page}
-              className={active === item.page ? 'active' : ''}
-              onClick={() => go(item.page)}
-              title={item.label}
-              aria-label={item.label}
-            >
-              <Icon name={item.icon} size={18} />
-              <span className="nav-label">{item.label}</span>
+    <div className={`app-shell${collapsed ? ' collapsed' : ''}${navOpen ? ' nav-open' : ''}`}>
+      <aside className="sidebar">
+        <button type="button" className="brand" onClick={() => go(ROUTES[role].home[0])} aria-label="CodeRoom, go to start">
+          <i>&lt;/&gt;</i><span>CodeRoom</span>
+        </button>
+        <nav aria-label="Main">
+          {NAV[role].map(([name, label, icon]) => (
+            <button key={name} type="button" className={active === name ? 'active' : ''} aria-current={active === name ? 'page' : undefined} onClick={() => go(name)} title={collapsed ? label : undefined}>
+              <Icon name={icon} size={18} /><span className="label">{label}</span>
             </button>
           ))}
-
-          {/* Enrolled / Teaching quick-jump list (hidden in icon-rail mode) */}
-          {activeRole !== 'admin' && !sidebarCollapsed && (
-            <div className="sidebar-rooms-section">
-              <button
-                type="button"
-                className="sidebar-rooms-header"
-                onClick={() => setRoomsCollapsed(!roomsCollapsed)}
-                aria-expanded={!roomsCollapsed}
-              >
-                <span>{activeRole === 'professor' ? 'Teaching' : 'Enrolled'}</span>
-                <span className="sidebar-rooms-badge-count">{sidebarRooms.length}</span>
-              </button>
-
-              {!roomsCollapsed && sidebarRooms.length > 0 && (
-                <div className="sidebar-rooms-list">
-                  {sidebarRooms.map((r, idx) => {
-                    const isRoomActive =
-                      (view.name === 'student-room' || view.name === 'prof-room') &&
-                      Number(view.params?.roomId) === Number(r.room_id);
-                    const avatarBg = roomColors[idx % roomColors.length];
-                    const badgeText = (r.subject_code || r.name || 'CR').substring(0, 2).toUpperCase();
-
-                    return (
-                      <button
-                        key={r.room_id}
-                        type="button"
-                        className={`sidebar-room-item ${isRoomActive ? 'active' : ''}`}
-                        onClick={() => go(activeRole === 'professor' ? 'prof-room' : 'student-room', { roomId: r.room_id })}
-                        title={`${r.name} (${r.section || ''})`}
-                      >
-                        <span className="sidebar-room-avatar" style={{ backgroundColor: avatarBg }}>
-                          {badgeText}
-                        </span>
-                        <div className="sidebar-room-info">
-                          <span className="sidebar-room-name">{r.subject_code ? `${r.subject_code} · ${r.name}` : r.name}</span>
-                          <span className="sidebar-room-sub">{[r.program, r.section].filter(Boolean).join(' · ') || r.section || 'Classroom'}</span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="nav-divider" />
-          {navBottom.map((item) => (
+          {role !== 'admin' && rooms.length > 0 && <p>{role === 'professor' ? 'Teaching' : 'Enrolled'}</p>}
+          {role !== 'admin' && rooms.map((r) => (
             <button
-              key={item.page}
-              className={active === item.page ? 'active' : ''}
-              onClick={() => go(item.page)}
-              title={item.label}
-              aria-label={item.label}
+              key={r.room_id}
+              type="button"
+              className={`room-link${view.name === roomScreen && p.roomId === Number(r.room_id) ? ' active' : ''}`}
+              onClick={() => go(roomScreen, { roomId: r.room_id })}
             >
-              <Icon name={item.icon} size={18} />
-              <span className="nav-label">{item.label}</span>
+              <span>{r.name}</span>
+              <small>{[r.subject_code, r.section].filter(Boolean).join(' · ')}</small>
             </button>
           ))}
         </nav>
-
         <div className="sidebar-user">
-          <span className="avatar" style={avatarColor ? { background: avatarColor } : undefined}>{initials}</span>
-          <div className="sidebar-user-text">
+          <span className="avatar" style={avatarColor ? { background: avatarColor, color: '#fff' } : undefined}>{initials}</span>
+          <div>
             <strong>{fullName(user)}</strong>
-            <small>{displayRoleLabel}</small>
+            <small>{{ admin: 'Administrator', professor: 'Professor', student: 'Student' }[role]}</small>
           </div>
-          <button onClick={requestLogout} aria-label="Sign out" title="Sign out"><Icon name="logout" size={16} /></button>
+          <button type="button" className="icon-btn" onClick={logout} aria-label="Sign out" title="Sign out"><Icon name="logout" size={17} /></button>
         </div>
       </aside>
+      {navOpen && <button type="button" className="nav-scrim" aria-label="Close menu" onClick={() => setNavOpen(false)} />}
 
-      <div className="app-main">
+      <div>
         <header className="topbar">
-          <div className="breadcrumb">
-            <strong>CodeRoom Lab</strong>
-            <span>/</span>
-            <span>{currentPageLabel}</span>
-          </div>
-          <div className="top-spacer" />
-
-          {/* Segmented Academic Term Badge: [ AY 2026-2027 | 1st Sem ] */}
-          <div
-            className={`term-badge ${canEditTerm ? 'editable' : ''}`}
-            onClick={canEditTerm ? () => setEditingTerm(true) : undefined}
-            onKeyDown={canEditTerm ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setEditingTerm(true); } } : undefined}
-            role={canEditTerm ? 'button' : undefined}
-            tabIndex={canEditTerm ? 0 : undefined}
-            title={canEditTerm ? 'Click to switch active academic term' : 'Current active academic term'}
-          >
-            <span className="term-badge-icon"><Icon name="calendar" size={14} /></span>
-            <span className="term-badge-seg">AY {termYear}</span>
-            <span className="term-badge-seg term-badge-sem">{termSemShort}</span>
-          </div>
-
-          <div style={{ width: 1, height: 26, background: 'var(--line)', marginRight: 16 }} />
-
-          <div className="profile">
-            <span className="avatar large" style={avatarColor ? { background: avatarColor } : undefined}>{initials}</span>
-            <div>
-              <strong>{fullName(user)}</strong>
-              <small>{roleLabel}</small>
-            </div>
-          </div>
+          <button type="button" className="icon-btn only-mobile" aria-label="Open menu" onClick={() => setNavOpen(true)}><Icon name="menu" size={20} /></button>
+          <button type="button" className="icon-btn not-mobile" aria-label={collapsed ? 'Expand menu' : 'Collapse menu'} onClick={toggleNav}><Icon name="menu" size={18} /></button>
+          {termLabel && (role === 'student'
+            ? <span className="term-badge">{termLabel}</span>
+            : <button type="button" className="term-badge" onClick={() => setEditingTerm(true)} title="Change the school term">{termLabel}</button>)}
         </header>
-
-        <main className="main-content">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={`${view.name}-${JSON.stringify(view.params)}`}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.16, ease: 'easeOut' }}
-            >
-              <Suspense fallback={<Loading text="Loading workspace..." />}>
-                {screens[view.name] ?? <div className="empty-state"><h3>Page not found</h3></div>}
-              </Suspense>
-            </motion.div>
-          </AnimatePresence>
-        </main>
+        <main className="main-content">{screen}</main>
       </div>
 
-      <button className="floating-help" title="CodeRoom Help">?</button>
-
-      <AnimatePresence>
-        {editingTerm && (
-          <AcademicTermSwitcherModal
-            currentTerm={termData}
-            onClose={() => setEditingTerm(false)}
-            onSaved={() => { setEditingTerm(false); reloadTerm(); }}
-          />
-        )}
-      </AnimatePresence>
+      {editingTerm && (
+        <TermModal currentTerm={term} onClose={() => setEditingTerm(false)} onSaved={() => { setEditingTerm(false); reloadTerm(); }} />
+      )}
     </div>
   );
 }
 
-const AVATAR_COLORS = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#ef4444', '#475569'];
+const AVATAR_COLORS = ['#9b1c31', '#1f56b5', '#17734a', '#8a5a00', '#6b3fa0', '#0f6e7a', '#454952'];
 const SETTINGS_KEY = 'coderoom.settings';
-const DEFAULT_SETTINGS = {
-  emailNotifications: true,
-  classComments: true,
-  newChallenges: true,
-  returnedGrades: true,
-  dueReminders: true,
-  editorFontSize: 14,
-  tabSize: 4,
-  autoSaveDraft: true,
-};
+const DEFAULT_SETTINGS = { editorFontSize: 14, tabSize: 4, editorTheme: 'light' };
 
 function loadSettings() {
   try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(window.localStorage.getItem(SETTINGS_KEY) || '{}') };
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(store.get(SETTINGS_KEY, '{}')) };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
 }
 
-function Toggle({ checked, onChange, label, hint }) {
-  return (
-    <label className="setting-row">
-      <span className="setting-text">
-        <strong>{label}</strong>
-        {hint && <small>{hint}</small>}
-      </span>
-      <span className="switch">
-        <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-        <span className="switch-track" aria-hidden="true" />
-      </span>
-    </label>
-  );
-}
-
-function SettingsScreen({ user, role, displayRoleLabel, avatarColor, onAvatarColor, onProfileSaved, settings, onSettingsChange }) {
+function SettingsScreen({ user, role, avatarColor, onAvatarColor, onProfileSaved, settings, onSettingsChange }) {
   const [first, setFirst] = useState(user.first_name || '');
   const [last, setLast] = useState(user.last_name || '');
-  const [notice, setNotice] = useState({ kind: '', text: '' });
-  const [pwOpen, setPwOpen] = useState(false);
+  const [notice, setNotice] = useState(null);
   const [pw, setPw] = useState({ current: '', next: '', confirm: '' });
   const color = avatarColor || AVATAR_COLORS[0];
-  const initials = `${first?.[0] || 'E'}${last?.[0] || 'T'}`.toUpperCase();
-  const hasServerSettings = typeof api.updateSettings === 'function';
+  const update = (key, value) => onSettingsChange({ ...settings, [key]: value });
 
-  const flash = (kind, text) => {
-    setNotice({ kind, text });
-    window.setTimeout(() => setNotice({ kind: '', text: '' }), 3500);
-  };
-
-  const update = (key, value) => {
-    const next = { ...settings, [key]: value };
-    onSettingsChange(next);
-    if (hasServerSettings) Promise.resolve(api.updateSettings({ settings: next })).catch(() => {});
-  };
-
-  const saveProfile = async () => {
-    const patch = { first_name: first.trim(), last_name: last.trim() };
-    if (!patch.first_name || !patch.last_name) {
-      flash('error', 'First and last name are required.');
-      return;
-    }
-    try {
-      if (hasServerSettings) await api.updateSettings(patch);
-      onProfileSaved(patch);
-      flash('success', hasServerSettings ? 'Profile saved.' : 'Profile updated for this session.');
-    } catch (err) {
-      flash('error', err.message || 'Could not save profile.');
-    }
-  };
-
-  const submitPw = async (e) => {
+  const saveProfile = async (e) => {
     e.preventDefault();
-    if (pw.next.length < 8) { flash('error', 'New password must be at least 8 characters.'); return; }
-    if (pw.next !== pw.confirm) { flash('error', 'New passwords do not match.'); return; }
+    const patch = { first_name: first.trim(), last_name: last.trim() };
+    if (!patch.first_name || !patch.last_name) return setNotice(['error', 'First and last name are required.']);
     try {
-      if (pw.current && typeof api.changePassword === 'function') {
-        await api.changePassword(pw.current, pw.next);
-      } else if (hasServerSettings) {
-        await api.updateSettings({ password: pw.next });
-      }
-      setPw({ current: '', next: '', confirm: '' });
-      setPwOpen(false);
-      flash('success', 'Password changed.');
+      await api.updateSettings(patch);
+      onProfileSaved(patch);
+      setNotice(['success', 'Profile saved.']);
     } catch (err) {
-      flash('error', err.message || 'Could not change password.');
+      setNotice(['error', err.message]);
+    }
+  };
+
+  const savePassword = async (e) => {
+    e.preventDefault();
+    if (pw.next.length < 8) return setNotice(['error', 'The new password needs at least 8 characters.']);
+    if (pw.next !== pw.confirm) return setNotice(['error', 'The new passwords do not match.']);
+    try {
+      await api.changePassword(pw.current, pw.next);
+      setPw({ current: '', next: '', confirm: '' });
+      setNotice(['success', 'Password changed.']);
+    } catch (err) {
+      setNotice(['error', err.message]);
     }
   };
 
   return (
     <>
-      <PageHead title="Settings" eyebrow="Account" subtitle="Manage your profile, notifications and code editor." />
-      {notice.text && <Alert kind={notice.kind === 'success' ? 'success' : 'error'}>{notice.text}</Alert>}
-
-      <div className="settings-grid">
-      <div className="settings-col">
-      <section className="card settings-card">
-        <h2>Profile</h2>
-        <div className="settings-profile">
-          <div className="settings-avatar-col">
-            <span className="avatar xl" style={{ background: color }}>{initials}</span>
-            <small>Change avatar color</small>
-            <div className="avatar-swatches" role="radiogroup" aria-label="Avatar color">
-              {AVATAR_COLORS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  role="radio"
-                  aria-checked={color === c}
-                  aria-label={`Avatar color ${c}`}
-                  className={`swatch ${color === c ? 'selected' : ''}`}
-                  style={{ background: c }}
-                  onClick={() => onAvatarColor(c)}
-                />
-              ))}
+      <PageHead title="Settings" />
+      {notice && <Alert kind={notice[0]}>{notice[1]}</Alert>}
+      <div className="stack" style={{ maxWidth: 720 }}>
+        <form className="panel" onSubmit={saveProfile}>
+          <div className="section-head"><h2>Profile</h2></div>
+          <div className="panel-body">
+            <div className="row wrap" style={{ marginBottom: 18, gap: 16 }}>
+              <span className="avatar xl" style={{ background: color }}>{`${first[0] || ''}${last[0] || ''}`.toUpperCase()}</span>
+              <div className="avatar-swatches" role="radiogroup" aria-label="Avatar colour">
+                {AVATAR_COLORS.map((c, i) => (
+                  <button key={c} type="button" role="radio" aria-checked={color === c} aria-label={`Colour ${i + 1}`} className={`swatch${color === c ? ' selected' : ''}`} style={{ background: c }} onClick={() => onAvatarColor(c)} />
+                ))}
+              </div>
             </div>
+            <div className="form-grid">
+              <Field label="First name"><input value={first} onChange={(e) => setFirst(e.target.value)} /></Field>
+              <Field label="Last name"><input value={last} onChange={(e) => setLast(e.target.value)} /></Field>
+            </div>
+            <p className="muted">
+              {[user.email, role === 'student' && user.program, role === 'student' && user.section].filter(Boolean).join(' · ')}
+              {role === 'student' && '. Ask an administrator to correct your section or email.'}
+            </p>
+            <div className="form-actions"><button className="btn btn-primary">Save profile</button></div>
           </div>
-          <div className="form-grid settings-fields">
-            <Field label="First name"><input value={first} onChange={(e) => setFirst(e.target.value)} /></Field>
-            <Field label="Last name"><input value={last} onChange={(e) => setLast(e.target.value)} /></Field>
-            <Field label="Role"><input value={displayRoleLabel} readOnly /></Field>
-            {role === 'student' && (
-              <>
-                <Field label="Program"><input value={user.program || '—'} readOnly /></Field>
-                <Field label="Section"><input value={user.section || '—'} readOnly /></Field>
-              </>
-            )}
-            <Field label="Email"><input value={user.email || ''} readOnly /></Field>
-          </div>
-        </div>
-        <div className="settings-actions">
-          <button className="btn btn-primary" onClick={saveProfile}>Save profile</button>
-          <button className="btn btn-secondary" onClick={() => setPwOpen((v) => !v)}>Change password</button>
-        </div>
-        {pwOpen && (
-          <form className="settings-pw" onSubmit={submitPw}>
-            <Field label="Current password">
-              <input type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
-            </Field>
-            <Field label="New password">
-              <input type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
-            </Field>
-            <Field label="Confirm new password">
-              <input type="password" autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} />
-            </Field>
-            <button className="btn btn-primary">Update password</button>
-          </form>
+        </form>
+
+        {role !== 'admin' && (
+          <section className="panel">
+            <div className="section-head"><h2>Code editor</h2></div>
+            <div className="panel-body">
+              <label className="setting-row">Font size
+                <select value={settings.editorFontSize} onChange={(e) => update('editorFontSize', Number(e.target.value))}>
+                  {[12, 14, 16, 18, 20].map((n) => <option key={n} value={n}>{n} px</option>)}
+                </select>
+              </label>
+              <label className="setting-row">Indent with
+                <select value={settings.tabSize} onChange={(e) => update('tabSize', Number(e.target.value))}>
+                  {[2, 4, 8].map((n) => <option key={n} value={n}>{n} spaces</option>)}
+                </select>
+              </label>
+              <label className="setting-row">Colours
+                <select value={settings.editorTheme} onChange={(e) => update('editorTheme', e.target.value)}>
+                  <option value="light">Light</option><option value="dark">Dark</option>
+                </select>
+              </label>
+            </div>
+          </section>
         )}
-      </section>
-      </div>
 
-      <div className="settings-col">
-      <section className="card settings-card">
-        <h2>Notifications</h2>
-        <Toggle label="Allow email notifications" checked={settings.emailNotifications} onChange={(v) => update('emailNotifications', v)} />
-        <Toggle label="Comments & announcements on your classes" checked={settings.classComments} onChange={(v) => update('classComments', v)} />
-        <Toggle label="New coding challenges posted by instructors" checked={settings.newChallenges} onChange={(v) => update('newChallenges', v)} />
-        <Toggle label="Returned grades and rubric scores from teachers" checked={settings.returnedGrades} onChange={(v) => update('returnedGrades', v)} />
-        <Toggle label="Due-date reminders" hint="24 hours before the deadline" checked={settings.dueReminders} onChange={(v) => update('dueReminders', v)} />
-      </section>
-
-      <section className="card settings-card">
-        <h2>Code editor &amp; lab preferences</h2>
-        <div className="setting-row">
-          <span className="setting-text"><strong>Editor font size</strong></span>
-          <select value={settings.editorFontSize} onChange={(e) => update('editorFontSize', Number(e.target.value))}>
-            {[14, 16, 18].map((n) => <option key={n} value={n}>{n}px</option>)}
-          </select>
-        </div>
-        <div className="setting-row">
-          <span className="setting-text"><strong>Tab size</strong></span>
-          <select value={settings.tabSize} onChange={(e) => update('tabSize', Number(e.target.value))}>
-            {[2, 4].map((n) => <option key={n} value={n}>{n} spaces</option>)}
-          </select>
-        </div>
-        <Toggle
-          label="Offline LAN auto-save draft"
-          hint="Keep a local draft of your code while working in the lab"
-          checked={settings.autoSaveDraft}
-          onChange={(v) => update('autoSaveDraft', v)}
-        />
-      </section>
-      </div>
+        <form className="panel" onSubmit={savePassword}>
+          <div className="section-head"><h2>Password</h2></div>
+          <div className="panel-body">
+            <Field label="Current password"><PasswordInput autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} required /></Field>
+            <div className="form-grid">
+              <Field label="New password" hint="At least 8 characters"><PasswordInput autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} required /></Field>
+              <Field label="Repeat new password"><PasswordInput autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} required /></Field>
+            </div>
+            <div className="form-actions"><button className="btn btn-primary">Change password</button></div>
+          </div>
+        </form>
       </div>
     </>
   );
 }
 
-function AcademicTermSwitcherModal({ currentTerm, onClose, onSaved }) {
+function TermModal({ currentTerm, onClose, onSaved }) {
   const [mode, setMode] = useState(currentTerm?.mode || 'auto');
   const [schoolYear, setSchoolYear] = useState(currentTerm?.active_school_year || '2026-2027');
   const [semester, setSemester] = useState(currentTerm?.active_semester || '1st Semester');
@@ -725,32 +461,6 @@ function AcademicTermSwitcherModal({ currentTerm, onClose, onSaved }) {
 
   const syList = currentTerm?.available_school_years || ['2025-2026', '2026-2027', '2027-2028'];
   const semList = ['1st Semester', '2nd Semester', 'Summer'];
-
-  const advanceSemester = () => {
-    setMode('manual');
-    if (semester === '1st Semester') {
-      setSemester('2nd Semester');
-    } else if (semester === '2nd Semester') {
-      setSemester('Summer');
-    } else {
-      setSemester('1st Semester');
-      const parts = schoolYear.split('-');
-      if (parts.length === 2) setSchoolYear(`${Number(parts[0]) + 1}-${Number(parts[1]) + 1}`);
-    }
-  };
-
-  const revertSemester = () => {
-    setMode('manual');
-    if (semester === 'Summer') {
-      setSemester('2nd Semester');
-    } else if (semester === '2nd Semester') {
-      setSemester('1st Semester');
-    } else {
-      setSemester('Summer');
-      const parts = schoolYear.split('-');
-      if (parts.length === 2) setSchoolYear(`${Number(parts[0]) - 1}-${Number(parts[1]) - 1}`);
-    }
-  };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -766,47 +476,35 @@ function AcademicTermSwitcherModal({ currentTerm, onClose, onSaved }) {
   };
 
   return (
-    <Modal title="Switch academic term" subtitle="Choose how CodeRoom determines the active school term." onClose={onClose}>
+    <Modal title="School term" subtitle="New classes use this school year and semester." onClose={onClose}>
       <form onSubmit={submit}>
         <Alert>{error}</Alert>
 
-        <div className="mode-toggle" style={{ marginTop: 14 }}>
-          <button type="button" className={mode === 'auto' ? 'active' : ''} onClick={() => setMode('auto')}>Automatic</button>
-          <button type="button" className={mode === 'manual' ? 'active' : ''} onClick={() => setMode('manual')}>Manual override</button>
-        </div>
-
-        {mode === 'auto' ? (
-          <div className="card" style={{ padding: 14, margin: '14px 0', background: '#f8fafc' }}>
-            <p style={{ margin: 0, fontSize: 12, color: 'var(--ink)' }}>
-              <strong>Calendar Calculated:</strong><br />
-              • School Year: <strong>{currentTerm?.auto_school_year || '2026-2027'}</strong><br />
-              • Semester: <strong>{currentTerm?.auto_semester || '1st Semester'}</strong>
-            </p>
+        <label className="check-row">
+          <input type="radio" name="term-mode" checked={mode === 'auto'} onChange={() => setMode('auto')} />
+          <span>Follow the calendar<small>{currentTerm?.auto_school_year}, {currentTerm?.auto_semester}</small></span>
+        </label>
+        <label className="check-row">
+          <input type="radio" name="term-mode" checked={mode === 'manual'} onChange={() => setMode('manual')} />
+          <span>Choose a term</span>
+        </label>
+        {mode === 'manual' && (
+          <div className="form-grid">
+            <Field label="School year">
+              <select value={schoolYear} onChange={(e) => setSchoolYear(e.target.value)}>
+                {syList.map((sy) => <option key={sy}>{sy}</option>)}
+              </select>
+            </Field>
+            <Field label="Semester">
+              <select value={semester} onChange={(e) => setSemester(e.target.value)}>
+                {semList.map((x) => <option key={x}>{x}</option>)}
+              </select>
+            </Field>
           </div>
-        ) : (
-          <>
-            <div className="term-steps">
-              <button type="button" className="btn btn-secondary" style={{ fontSize: 11, minHeight: 32 }} onClick={revertSemester}>← Previous semester</button>
-              <button type="button" className="btn btn-secondary" style={{ fontSize: 11, minHeight: 32 }} onClick={advanceSemester}>Advance to next semester →</button>
-            </div>
-            <div className="form-grid" style={{ marginTop: 10 }}>
-              <Field label="School year">
-                <select value={schoolYear} onChange={(e) => setSchoolYear(e.target.value)}>
-                  {syList.map((sy) => <option key={sy} value={sy}>{sy}</option>)}
-                </select>
-              </Field>
-              <Field label="Semester">
-                <select value={semester} onChange={(e) => setSemester(e.target.value)}>
-                  {semList.map((s) => <option key={s} value={s}>{s}</option>)}
-                </select>
-              </Field>
-            </div>
-          </>
         )}
-
-        <div className="form-actions" style={{ margin: '20px -22px 0', borderTop: '1px solid var(--line)' }}>
+        <div className="form-actions">
           <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Apply term'}</button>
+          <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save term'}</button>
         </div>
       </form>
     </Modal>

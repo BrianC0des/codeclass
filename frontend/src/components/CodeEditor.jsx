@@ -1,5 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { EditorView, basicSetup } from 'codemirror';
+import { keymap } from '@codemirror/view';
+import { indentWithTab } from '@codemirror/commands';
 import { EditorState, Compartment } from '@codemirror/state';
 import { HighlightStyle, indentUnit, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
@@ -10,9 +12,8 @@ import { api } from '../api.js';
 
 // Offline-bundled CodeMirror 6 editor for CodeRoom challenge attempts.
 // - Syntax highlighting for C++, Python, Java (all npm-bundled, no CDN).
-// - LocalStorage draft autosave so a refresh never loses unsaved keystrokes.
-// - Blocks copy / cut / paste / right-click inside the editor and counts the attempts.
-// - Counts tab switches and window-blur events while a submission is open.
+// - Optional local draft so a refresh or a dead network never loses keystrokes.
+// - Optional assessment guard with activity counts.
 // - Throttles telemetry into POST /api/activity-log as { submission_id, event_type, count }.
 
 const LANGUAGE_EXTENSION = {
@@ -23,83 +24,61 @@ const LANGUAGE_EXTENSION = {
 
 const TELEMETRY_FLUSH_MS = 4000;
 
-const editorTheme = EditorView.theme(
-  {
-    '&': {
-      color: '#e6e9f5',
-      backgroundColor: '#11162a',
-      height: '100%',
-    },
-    '.cm-content': {
-      fontFamily: 'var(--mono)',
-      caretColor: '#e6e9f5',
-      padding: '12px 0',
-    },
-    '.cm-scroller': { fontFamily: 'var(--mono)', lineHeight: '21px' },
-    '.cm-gutters': {
-      backgroundColor: '#0d1122',
-      color: '#5c668a',
-      border: 'none',
-    },
-    '.cm-activeLine': { backgroundColor: 'rgba(255,255,255,0.04)' },
-    '.cm-activeLineGutter': { backgroundColor: 'rgba(255,255,255,0.06)', color: '#8b94ba' },
-    '&.cm-focused': { outline: 'none' },
-    '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': {
-      backgroundColor: 'rgba(59,91,219,0.35) !important',
-    },
-  },
-  { dark: true },
-);
+const palette = (dark) => (dark
+  ? { bg: '#16181d', fg: '#e4e6eb', gutter: '#6d7380', line: '#1e2127', sel: '#34507c', kw: '#c3a6ff', fn: '#8ab8ff', type: '#7fd1c8', num: '#f0b27a', str: '#a5d6a0', com: '#858b98' }
+  : { bg: '#ffffff', fg: '#1b1d22', gutter: '#8c919c', line: '#f5f6f7', sel: '#cfe0fa', kw: '#7a2ea0', fn: '#1f56b5', type: '#0f6e7a', num: '#9a4b00', str: '#1f7a3f', com: '#697080' });
 
-const highlightStyle = HighlightStyle.define([
-  { tag: tags.keyword, color: '#7aa2f7' },
-  { tag: [tags.name, tags.deleted, tags.character, tags.macroName], color: '#e6e9f5' },
-  { tag: [tags.function(tags.variableName), tags.labelName], color: '#8ecae6' },
-  { tag: [tags.color, tags.constant(tags.name), tags.standard(tags.name)], color: '#ff9f68' },
-  { tag: [tags.definition(tags.name), tags.separator], color: '#e6e9f5' },
-  { tag: [tags.typeName, tags.className, tags.number, tags.changed, tags.annotation, tags.modifier, tags.self, tags.namespace], color: '#ffd27a' },
-  { tag: [tags.operator, tags.operatorKeyword], color: '#c792ea' },
-  { tag: [tags.url, tags.escape, tags.regexp, tags.link], color: '#b7f18a' },
-  { tag: [tags.meta, tags.comment], color: '#6b7390', fontStyle: 'italic' },
-  { tag: tags.strong, fontWeight: 'bold' },
-  { tag: tags.emphasis, fontStyle: 'italic' },
-  { tag: tags.string, color: '#b7f18a' },
-  { tag: tags.bracket, color: '#9aa4c7' },
-  { tag: tags.invalid, color: '#ff6b6b' },
-]);
+const appearance = (theme) => {
+  const dark = theme === 'dark';
+  const c = palette(dark);
+  return [
+    EditorView.theme({
+      '&': { color: c.fg, backgroundColor: c.bg, height: '100%' },
+      '.cm-content': { fontFamily: 'var(--mono)', caretColor: c.fg, padding: '10px 0' },
+      '.cm-scroller': { fontFamily: 'var(--mono)', lineHeight: '1.55' },
+      '.cm-gutters': { backgroundColor: c.bg, color: c.gutter, border: 'none' },
+      '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: c.line },
+      '&.cm-focused': { outline: 'none' },
+      '.cm-cursor': { borderLeftColor: c.fg },
+      '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: c.sel },
+    }, { dark }),
+    syntaxHighlighting(HighlightStyle.define([
+      { tag: [tags.keyword, tags.operatorKeyword, tags.modifier, tags.controlKeyword], color: c.kw },
+      { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: c.fn },
+      { tag: [tags.typeName, tags.className, tags.namespace, tags.standard(tags.name)], color: c.type },
+      { tag: [tags.number, tags.bool, tags.null], color: c.num },
+      { tag: [tags.string, tags.special(tags.string), tags.escape], color: c.str },
+      { tag: [tags.comment, tags.meta], color: c.com },
+    ])),
+  ];
+};
 
 /**
- * CodeEditor
- *
- * Self-contained challenge-attempt editor. Props:
- * - language: 'C++' | 'Python' | 'Java'
- * - initialValue: starter code / last code saved on the server
- * - challengeId, studentId: identify the localStorage draft slot
- * - submissionId: sent with anti-cheat telemetry
- * - onChange(code): fired on every edit (caller still owns server autosave/debounce)
- * - onViolation(message): optional, fired when a blocked action is attempted
- * - readOnly
+ * Code editor. With `guard` it is an assessment editor: copy, cut, paste and right-click are
+ * blocked and counted, and leaving the tab is counted. Without it, it is an ordinary editor.
+ * - initialValue: code to open with; a newer unsaved local draft wins over it
+ * - draftKey: localStorage slot for keystrokes the server has not stored yet
+ * - ref: { goToLine(n), setCode(text), focus() }
  */
-export default function CodeEditor({
+const CodeEditor = forwardRef(function CodeEditor({
   language,
   initialValue = '',
-  challengeId,
-  studentId,
+  draftKey = '',
   submissionId,
+  guard = false,
   onChange,
   onViolation,
   readOnly = false,
   fontSize = 14,
   tabSize = 4,
-  autoSaveDraft = true,
-}) {
+  theme = 'light',
+  label = `${language} code`,
+}, ref) {
   const hostRef = useRef(null);
   const viewRef = useRef(null);
   const languageCompartment = useRef(new Compartment());
   const preferencesCompartment = useRef(new Compartment());
-  const autoSaveDraftRef = useRef(autoSaveDraft);
-  autoSaveDraftRef.current = autoSaveDraft;
-  const draftKey = `coderoom_draft_${challengeId}_${studentId}`;
+  const themeCompartment = useRef(new Compartment());
 
   const draftTimer = useRef(null);
   const counts = useRef({});
@@ -125,7 +104,7 @@ export default function CodeEditor({
 
   // Tab-switch / window-blur telemetry, plus a periodic flush of all counters.
   useEffect(() => {
-    if (!submissionId) return undefined;
+    if (!guard || !submissionId) return undefined;
     const onVisibility = () => { if (document.hidden) bump('tab_switch'); };
     const onBlur = () => bump('window_blur');
     document.addEventListener('visibilitychange', onVisibility);
@@ -148,11 +127,10 @@ export default function CodeEditor({
     if (!hostRef.current) return undefined;
 
     const saved = (() => {
-      if (!autoSaveDraftRef.current) return null;
+      if (!draftKey) return null;
       try { return window.localStorage.getItem(draftKey); } catch { return null; }
     })();
     const startDoc = saved !== null ? saved : initialValue;
-    if (startDoc !== initialValue) onChangeRef.current?.(startDoc);
 
     const blockHandler = (eventType, label) => (event) => {
       event.preventDefault();
@@ -170,22 +148,23 @@ export default function CodeEditor({
           indentUnit.of(' '.repeat([2, 4, 8].includes(Number(tabSize)) ? Number(tabSize) : 4)),
           EditorView.theme({ '&': { fontSize: `${[12, 14, 16, 18, 20].includes(Number(fontSize)) ? Number(fontSize) : 14}px` } }),
         ]),
-        editorTheme,
-        syntaxHighlighting(highlightStyle),
-        EditorView.lineWrapping,
+        themeCompartment.current.of(appearance(theme)),
+        keymap.of([indentWithTab]), // Esc then Tab still moves focus out
         EditorState.readOnly.of(readOnly),
-        EditorView.domEventHandlers({
+        EditorView.contentAttributes.of({ 'aria-label': label }),
+        guard ? EditorView.domEventHandlers({
           copy: blockHandler('copy_attempt', 'Copy is disabled in this assessment.'),
           cut: blockHandler('cut_attempt', 'Cut is disabled in this assessment.'),
           paste: blockHandler('paste_attempt', 'Paste is disabled in this assessment.'),
           contextmenu: blockHandler('right_click', 'The editor context menu is disabled in this assessment.'),
-        }),
+          drop: blockHandler('paste_attempt', 'Dropping text is disabled in this assessment.'),
+        }) : [],
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return;
           const code = update.state.doc.toString();
           onChangeRef.current?.(code);
           clearTimeout(draftTimer.current);
-          if (autoSaveDraftRef.current) {
+          if (draftKey) {
             draftTimer.current = setTimeout(() => {
               try { window.localStorage.setItem(draftKey, code); } catch { /* storage unavailable */ }
             }, 300);
@@ -196,6 +175,7 @@ export default function CodeEditor({
 
     const view = new EditorView({ state, parent: hostRef.current });
     viewRef.current = view;
+    if (startDoc !== initialValue) onChangeRef.current?.(startDoc);
 
     return () => {
       clearTimeout(draftTimer.current);
@@ -216,6 +196,25 @@ export default function CodeEditor({
     });
   }, [language]);
 
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: themeCompartment.current.reconfigure(appearance(theme)) });
+  }, [theme]);
+
+  useImperativeHandle(ref, () => ({
+    goToLine(n) {
+      const view = viewRef.current;
+      const line = view.state.doc.line(Math.max(1, Math.min(n, view.state.doc.lines)));
+      view.dispatch({ selection: { anchor: line.from }, scrollIntoView: true });
+      view.focus();
+    },
+    setCode(text) {
+      const view = viewRef.current;
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length } });
+      view.focus();
+    },
+    focus() { viewRef.current?.focus(); },
+  }), []);
+
   // Apply font and indentation preferences without recreating the editor or losing history.
   useEffect(() => {
     const view = viewRef.current;
@@ -231,13 +230,7 @@ export default function CodeEditor({
     });
   }, [fontSize, tabSize]);
 
-  return (
-    <div className="editor" ref={hostRef} role="textbox" aria-label={`${language} code editor`} />
-  );
-}
+  return <div className="editor" ref={hostRef} />;
+});
 
-// Clears a challenge's local draft once it has been submitted, so a later,
-// unrelated attempt doesn't resurrect stale code.
-export function clearDraft(challengeId, studentId) {
-  try { window.localStorage.removeItem(`coderoom_draft_${challengeId}_${studentId}`); } catch { /* ignore */ }
-}
+export default CodeEditor;

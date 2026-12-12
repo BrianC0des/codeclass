@@ -184,6 +184,16 @@ function handle_admin_routes(string $method, string $path): bool
             'professors'  => $professors,
             'rooms'       => $rooms,
             'submissions' => $submissions,
+            'schools'     => $pdo->query('
+                SELECT i.id, i.name, i.short_name, i.domain, i.plan_tier, i.max_students, i.status,
+                       (SELECT COUNT(*) FROM users u WHERE u.institution_id = i.id AND u.role = "student") AS student_count
+                FROM institutions i ORDER BY i.name
+            ')->fetchAll(),
+            'logs'        => $pdo->query('
+                SELECT l.log_id, l.action, l.details, l.created_at, CONCAT(u.first_name, " ", u.last_name) AS actor
+                FROM admin_audit_logs l LEFT JOIN users u ON u.user_id = l.admin_id
+                ORDER BY l.log_id DESC LIMIT 200
+            ')->fetchAll(),
         ]);
         return true;
     }
@@ -440,11 +450,12 @@ function handle_admin_routes(string $method, string $path): bool
         }
 
         $imported = [];
+        $skipped = [];
         $validPrograms = ['BSCS', 'BSIT', 'ACT-AD', 'ACT-NT'];
 
         $pdo->beginTransaction();
         try {
-            foreach ($userList as $u) {
+            foreach (array_values($userList) as $row => $u) {
                 $firstName = trim($u['first_name'] ?? '');
                 $lastName = trim($u['last_name'] ?? '');
                 $middleName = trim($u['middle_name'] ?? '') ?: null;
@@ -457,14 +468,19 @@ function handle_admin_routes(string $method, string $path): bool
                 }
                 $yearLevel = trim($u['year_level'] ?? '') ?: '1st Year';
                 $section = trim($u['section'] ?? '') ?: 'BSCS 1A';
-                $password = (string)($u['password'] ?? 'password123');
+                $password = (string)($u['password'] ?? '');
                 $institutionId = institution_for_account($pdo, $email, $u['institution_id'] ?? null);
 
                 if ($firstName === '' || $lastName === '' || $email === '' || $institutionId === null) {
-                    continue; // Skip malformed record
+                    $skipped[] = ['row' => $row + 1, 'email' => $email, 'reason' => $institutionId === null && $email !== ''
+                        ? 'No school uses this email domain' : 'Name or email is missing'];
+                    continue;
                 }
-
-                $passwordHash = password_hash($password !== '' ? $password : 'password123', PASSWORD_DEFAULT);
+                if ($password !== '' && strlen($password) < 8) {
+                    $skipped[] = ['row' => $row + 1, 'email' => $email, 'reason' => 'Password is shorter than 8 characters'];
+                    continue;
+                }
+                $temporary = null;
 
                 // Upsert user (marking is_verified = 1 for lab readiness)
                 $chk = $pdo->prepare('SELECT user_id FROM users WHERE email = ? LIMIT 1');
@@ -472,16 +488,28 @@ function handle_admin_routes(string $method, string $path): bool
                 $existing = $chk->fetch();
 
                 if ($existing) {
+                    // Columns missing from the file keep what the account already has, the password included.
+                    $given = static fn (string $key, mixed $value) => trim((string)($u[$key] ?? '')) !== '' ? $value : null;
+                    $passwordHash = $password !== '' ? password_hash($password, PASSWORD_DEFAULT) : null;
                     $uid = (int)$existing['user_id'];
                     $upd = $pdo->prepare('
                         UPDATE users SET
-                            first_name = ?, middle_name = ?, last_name = ?, password_hash = ?,
-                            role = ?, student_number = ?, year_level = ?, section = ?,
-                            program = ?, institution_id = ?, is_verified = 1
+                            first_name = ?, middle_name = COALESCE(?, middle_name), last_name = ?,
+                            password_hash = COALESCE(?, password_hash), role = COALESCE(?, role),
+                            student_number = COALESCE(?, student_number), year_level = COALESCE(?, year_level),
+                            section = COALESCE(?, section), program = COALESCE(?, program),
+                            institution_id = ?, is_verified = 1
                         WHERE user_id = ?
                     ');
-                    $upd->execute([$firstName, $middleName, $lastName, $passwordHash, $role, $studentNumber, $yearLevel, $section, $program, $institutionId, $uid]);
+                    $upd->execute([
+                        $firstName, $middleName, $lastName, $passwordHash, $given('role', $role), $studentNumber,
+                        $given('year_level', $yearLevel), $given('section', $section), $given('program', $program), $institutionId, $uid,
+                    ]);
                 } else {
+                    if ($password === '') {
+                        $password = $temporary = bin2hex(random_bytes(5));
+                    }
+                    $passwordHash = password_hash($password, PASSWORD_DEFAULT);
                     $ins = $pdo->prepare('
                         INSERT INTO users (first_name, middle_name, last_name, email, password_hash, role, is_admin, student_number, year_level, section, program, institution_id, is_verified)
                         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 1)
@@ -503,6 +531,7 @@ function handle_admin_routes(string $method, string $path): bool
                     'section'        => $section,
                     'institution_id' => $institutionId,
                     'is_verified'    => true,
+                    'temporary_password' => $temporary, // shown once, only for new accounts without a password
                 ];
             }
 
@@ -520,6 +549,7 @@ function handle_admin_routes(string $method, string $path): bool
 
             json_response([
                 'imported' => count($imported),
+                'skipped'  => $skipped,
                 'users'    => $imported,
             ], 201);
             return true;

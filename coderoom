@@ -43,7 +43,7 @@ Usage:
 
 Options for start / up:
   --port N                               Port to listen on (default: 8080)
-  --workers N                            Concurrent PHP workers (default: 8)
+  --workers N                            Concurrent PHP workers (default: 24)
   --switch <iface>                       Configure <iface> as 192.168.10.1/24 and run DHCP
                                          (dnsmasq) for student PCs on an unmanaged switch
   --switch-ip <ip/cidr>                  Custom server IP for --switch (default: 192.168.10.1/24)
@@ -226,7 +226,7 @@ cmd_setup() {
 
 cmd_start() {
   local port="${PORT:-8080}"
-  local workers="${WORKERS:-8}"
+  local workers="${WORKERS:-24}"
   local switch_iface=""
   local switch_ip="192.168.10.1/24"
 

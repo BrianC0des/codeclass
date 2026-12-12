@@ -224,9 +224,9 @@ The prototype editor is a plain textarea. Real build should use a code editor co
 
 ## 9. Open decisions
 
-- One attempt per challenge or multiple? (affects the unique key on submissions)
+- ~~One attempt per challenge or multiple?~~ One attempt (kept December 2026).
 - Real MySQL vs MariaDB (check what the teacher requires).
-- Whether late submissions are blocked or marked late.
+- ~~Whether late submissions are blocked or marked late.~~ Accepted and marked late.
 - Keep `users.status` / `created_at`? (Figma shows them.)
 - Whether to build online sync between lab and online servers. Discussed: simplest is two independent deployments of the same app (no sync); syncing would need UUID ids, `updated_at`/`synced_at`, and conflict rules. Not decided; recommended to skip at first.
 - Whether Azure verification succeeds.
@@ -394,3 +394,17 @@ Immediate next step: build the auth API in PHP: `/api/register` (students only),
 - Limitation: the QA suite still does not include a dedicated two-institution adversarial E2E test. Academic-term settings and section discovery still use shared global `system_settings` / room queries and need a tenant-scoped design. Tenant isolation therefore remains improved but not fully proven; global administrators intentionally retain cross-institution access.
 
 
+
+## 22. Revamp (2026-12-13, branch `staging`)
+
+Plan: `docs/REVAMP_PLAN.md`. Results and open points: `docs/REVAMP_REPORT.md`. Next session: `docs/HANDOFF.md`.
+This section replaces anything above that disagrees with it (older UI descriptions, `DeadlinePicker`, `ConsoleTerminal`, `SubscriptionModal`, demo sign-in).
+
+- **Schools:** a person belongs to the school that owns their email domain (`src/institutions.php`). Never fall back to a fixed id; that was the cause of "different institution" when joining.
+- **Schema:** `scripts/migrate_phase10_institutions_posts.php` (also run by `./coderoom start`) adds `submissions.compile_error` and `room_posts`, and repairs old users and rooms. `db/schema.sql` matches.
+- **Time:** PHP and MySQL sessions both use `APP_TIMEZONE` (default `Asia/Manila`). Before this, deadlines were compared in UTC.
+- **Rubrics (`src/rubrics.php`):** criteria have ids and total 100. Test criteria are scored by the grader; the rest by the professor. Totals are always computed on the server. Status `graded` means tests ran and review is pending; `reviewed` is final, and averages use only `reviewed`.
+- **Running code:** `POST /api/challenges/:id/run` (samples and own cases), `POST /api/code/run` (professor solution), `/api/terminal/:id` (interactive; a background PHP worker per run, polled by the browser).
+- **Grader outage:** submitting returns 503 and does not use up the attempt.
+- **Frontend:** hash URLs (`#/class/4/people`), styles in `styles/app.css` and `styles/workspace.css`, design rules in `DESIGN.md`.
+- **Admin import:** new accounts without a password get a random one, downloaded once as CSV. Re-importing keeps existing passwords.

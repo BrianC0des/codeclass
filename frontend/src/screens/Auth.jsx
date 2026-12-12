@@ -18,7 +18,7 @@ export function SignIn({ onAuthed, switchToSignUp, switchToForgot, onNeedVerify,
   const submit = async (e) => {
     e.preventDefault();
     setError('');
-    if (!EMAIL_RE.test(email)) return setError('Enter a valid institutional email address.');
+    if (!EMAIL_RE.test(email)) return setError('Enter a valid school email address.');
     if (!password) return setError('Password is required.');
     setBusy(true);
     try {
@@ -37,32 +37,22 @@ export function SignIn({ onAuthed, switchToSignUp, switchToForgot, onNeedVerify,
 
   return (
     <div className={`auth-shell ${onClose ? 'auth-modal-mode' : ''}`}>
-      {!onClose && (
-        <div className="auth-brand">
-          <div className="brand-mark">&lt;/&gt;</div>
-          CodeRoom
-        </div>
-      )}
       <div className="auth-panel">
         {onClose && (
           <button type="button" className="auth-modal-close" onClick={onClose} aria-label="Close modal">
             <Icon name="x" size={18} />
           </button>
         )}
-        <div className="auth-header-badge">
-          <span className="auth-dot" />
-          <span>University &amp; Partner Institutions Lab Portal</span>
-        </div>
         <div className="auth-copy">
           <h1>Sign in to CodeRoom</h1>
-          <p>Sign in with your verified institutional account to continue to your coding rooms.</p>
+          
         </div>
         <form className="auth-form" onSubmit={submit}>
           {flashMessage && !error && (
             <div className="form-message success" style={{ marginBottom: 10 }}>{flashMessage}</div>
           )}
           <Alert>{error}</Alert>
-          <Field label="Institutional Email">
+          <Field label="School email">
             <input
               type="email"
               value={email}
@@ -78,7 +68,7 @@ export function SignIn({ onAuthed, switchToSignUp, switchToForgot, onNeedVerify,
               <button
                 type="button"
                 onClick={switchToForgot}
-                style={{ border: 0, background: 'transparent', color: 'var(--indigo)', fontSize: 11, fontWeight: 600, padding: 0 }}
+                className="text-link"
               >
                 Forgot password?
               </button>
@@ -130,7 +120,7 @@ export function SignUp({ switchToSignIn, onNeedVerify, onClose }) {
   // Step indicator for 2-step form
   const RegStepBar = () => (
     <div className="auth-step-bar">
-      {[{ n: 1, label: 'Academic Profile' }, { n: 2, label: 'Credentials' }].map((s, i) => (
+      {[{ n: 1, label: 'About you' }, { n: 2, label: 'Account' }].map((s, i) => (
         <div key={s.n} className="auth-step-bar-item">
           <div className={`auth-step-node${regStep === s.n ? ' active' : regStep > s.n ? ' done' : ''}`}>
             {regStep > s.n ? <Icon name="check" size={12} /> : s.n}
@@ -167,7 +157,7 @@ export function SignUp({ switchToSignIn, onNeedVerify, onClose }) {
     setError('');
     const er = {};
     if (!INSTITUTION_EMAIL_RE.test(f.email.trim()) && !f.email.trim().endsWith('.edu.ph')) {
-      er.email = 'Must be an official institutional email address (e.g. @school.edu.ph or your school domain).';
+      er.email = 'Use your school email address.';
     }
     if (f.password.length < 8) er.password = 'Use at least 8 characters.';
     if (f.password !== f.confirm) er.confirm = 'Passwords do not match.';
@@ -196,25 +186,15 @@ export function SignUp({ switchToSignIn, onNeedVerify, onClose }) {
 
   return (
     <div className={`auth-shell ${onClose ? 'auth-modal-mode' : ''}`}>
-      {!onClose && (
-        <div className="auth-brand">
-          <div className="brand-mark">&lt;/&gt;</div>
-          CodeRoom
-        </div>
-      )}
       <div className="auth-panel wide">
         {onClose && (
           <button type="button" className="auth-modal-close" onClick={onClose} aria-label="Close modal">
             <Icon name="x" size={18} />
           </button>
         )}
-        <div className="auth-header-badge">
-          <span className="auth-dot" />
-          <span>Student Lab Registration</span>
-        </div>
         <div className="auth-copy">
           <h1>Create a student account</h1>
-          <p>Register with your verified institutional email &amp; 6-digit OTP so your account is ready for offline lab sessions.</p>
+          <p>Professors get their account from an administrator.</p>
         </div>
 
         <RegStepBar />
@@ -236,12 +216,12 @@ export function SignUp({ switchToSignIn, onNeedVerify, onClose }) {
               <Field label="Middle name" optional>
                 <input type="text" value={f.middle_name} onChange={set('middle_name')} placeholder="e.g. Clara" />
               </Field>
-              <Field label="Student ID / Number" error={errors.student_number}>
+              <Field label="Student number" error={errors.student_number}>
                 <input type="text" value={f.student_number} onChange={set('student_number')} placeholder="e.g. 2023-01234" />
               </Field>
             </div>
             <div className="form-grid three">
-              <Field label="Program / Dept" error={errors.program}>
+              <Field label="Program" error={errors.program}>
                 <select value={f.program} onChange={set('program')}>
                   {PROGRAMS.map((p) => <option key={p} value={p}>{p}</option>)}
                 </select>
@@ -257,7 +237,7 @@ export function SignUp({ switchToSignIn, onNeedVerify, onClose }) {
               </Field>
             </div>
             <button type="button" className="btn btn-primary full" style={{ marginTop: 18 }} onClick={goToStep2}>
-              Next: Account Security →
+              Continue
             </button>
             <div className="auth-switch" style={{ marginTop: 14 }}>
               Already have an account?{' '}
@@ -269,7 +249,7 @@ export function SignUp({ switchToSignIn, onNeedVerify, onClose }) {
         {/* STEP 2 — Credentials & Agreement */}
         {regStep === 2 && (
           <form className="auth-form" onSubmit={submit}>
-            <Field label="Institutional Email (@school.edu.ph or partner domain)" error={errors.email}>
+            <Field label="School email" error={errors.email}>
               <input type="email" value={f.email} onChange={set('email')} placeholder="student@school.edu.ph" autoComplete="username" autoFocus />
             </Field>
             <div className="form-grid">
@@ -294,10 +274,10 @@ export function SignUp({ switchToSignIn, onNeedVerify, onClose }) {
             )}
             <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
               <button type="button" className="btn btn-secondary" onClick={() => { setErrors({}); setError(''); setRegStep(1); }}>
-                ← Back to Profile
+                Back
               </button>
               <button className="btn btn-primary full" disabled={busy || !f.agree_terms}>
-                {busy ? 'Sending 6-digit OTP…' : 'Create Account & Send OTP'}
+                {busy ? 'Creating account…' : 'Create account'}
               </button>
             </div>
             <div className="auth-switch" style={{ marginTop: 14 }}>
@@ -356,24 +336,14 @@ export function VerifyEmail({ email, initialDevOtp, onAuthed, switchToSignIn, on
 
   return (
     <div className={`auth-shell ${onClose ? 'auth-modal-mode' : ''}`}>
-      {!onClose && (
-        <div className="auth-brand">
-          <div className="brand-mark">&lt;/&gt;</div>
-          CodeRoom
-        </div>
-      )}
       <div className="auth-panel">
         {onClose && (
           <button type="button" className="auth-modal-close" onClick={onClose} aria-label="Close modal">
             <Icon name="x" size={18} />
           </button>
         )}
-        <div className="auth-header-badge">
-          <span className="auth-dot" />
-          <span>Security Verification</span>
-        </div>
         <div className="auth-copy">
-          <h1>Verify your institutional email</h1>
+          <h1>Check your email</h1>
           <p>Enter the 6-digit verification code sent to <strong>{email}</strong>.</p>
         </div>
         {devOtp && (
@@ -466,24 +436,14 @@ export function ForgotPassword({ switchToSignIn, onResetSuccess, onClose }) {
 
   return (
     <div className={`auth-shell ${onClose ? 'auth-modal-mode' : ''}`}>
-      {!onClose && (
-        <div className="auth-brand">
-          <div className="brand-mark">&lt;/&gt;</div>
-          CodeRoom
-        </div>
-      )}
       <div className="auth-panel">
         {onClose && (
           <button type="button" className="auth-modal-close" onClick={onClose} aria-label="Close modal">
             <Icon name="x" size={18} />
           </button>
         )}
-        <div className="auth-header-badge">
-          <span className="auth-dot" />
-          <span>Credential Recovery</span>
-        </div>
         <div className="auth-copy">
-          <h1>{step === 1 ? 'Reset your password' : 'Enter 6-digit reset code'}</h1>
+          <h1>{step === 1 ? 'Reset your password' : 'Enter the reset code'}</h1>
           <p>
             {step === 1
               ? 'Enter your institutional email and Student ID to receive a 6-digit password reset code.'
@@ -494,7 +454,7 @@ export function ForgotPassword({ switchToSignIn, onResetSuccess, onClose }) {
         {step === 1 ? (
           <form className="auth-form" onSubmit={requestCode}>
             <Alert>{error}</Alert>
-            <Field label="Registered Institutional Email">
+            <Field label="Registered School email">
               <input
                 type="email"
                 value={email}
@@ -503,7 +463,7 @@ export function ForgotPassword({ switchToSignIn, onResetSuccess, onClose }) {
                 autoFocus
               />
             </Field>
-            <Field label="Student ID / Number" hint="Required for student accounts">
+            <Field label="Student number" hint="Required for student accounts">
               <input
                 type="text"
                 value={studentNumber}

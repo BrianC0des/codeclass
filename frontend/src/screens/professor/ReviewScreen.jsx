@@ -1,223 +1,172 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../../api.js';
-import { useConfirm, Alert, Icon, Loading, PageHead, fmtDate, useLoad } from '../../components.jsx';
-import { list, STANDARD_RUBRIC_PRESET } from './shared.jsx';
+import { Alert, Badge, Field, Loading, PageHead, StatusBadge, fmtDate, leaveGuard, useLoad } from '../../components.jsx';
+import { list } from '../../components/Classes.jsx';
+import CodeEditor from '../../components/CodeEditor.jsx';
+import { ResultBlocks, verdictOf } from '../../components/Cases.jsx';
 
+const EVENTS = [
+  ['paste_attempt', 'paste attempt'], ['copy_attempt', 'copy attempt'], ['cut_attempt', 'cut attempt'],
+  ['tab_switch', 'tab switch'], ['window_blur', 'time the window lost focus', 'times the window lost focus'], ['right_click', 'right-click'],
+];
 
-// Screen 14: Review Screen (PHASE 7: Full Rubric Grading with per-criterion scores & auto-sum)
-export function ReviewScreen({ submissionId, go }) {
-  const askConfirm = useConfirm();
-  const { data, error, loading } = useLoad(() => api.submission(submissionId), [submissionId]);
-  const [rubricScores, setRubricScores] = useState(null);
-  const [feedback, setFeedback] = useState(null);
-  const [msg, setMsg] = useState({ kind: '', text: '' });
-  const [busy, setBusy] = useState(false);
-
+export function ReviewScreen({ submissionId, go, editorSettings }) {
+  const { data, error, loading, reload } = useLoad(() => api.submission(submissionId), [submissionId]);
   if (loading) return <Loading />;
   if (error) return <Alert>{error}</Alert>;
-  const s = data.submission || data;
-  const results = data.test_results || s.test_results || [];
-  const activity = data.activity || s.activity || [];
-  const review = data.review || s.review;
+  return <Review key={submissionId} data={data} go={go} reload={reload} fontSize={editorSettings.editorFontSize} />;
+}
 
-  const passedTests = results.filter((r) => r.passed).length;
-  const totalTests = results.length || 1;
-  const autoRatio = totalTests > 0 ? passedTests / totalTests : 0;
+function Review({ data, go, reload, fontSize }) {
+  const { submission: s, rubrics, test_results: results, activity, review } = data;
+  const { data: waiting, reload: reloadQueue } = useLoad(() => api.submissions({ status: 'graded' }));
+  const [scores, setScores] = useState(() => ({ ...s.rubric_scores }));
+  const [feedback, setFeedback] = useState(review?.feedback || '');
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState(null);
+  const [outputs, setOutputs] = useState(null);
+  const [running, setRunning] = useState(false);
 
-  // Rubric criteria from challenge or fallback standard 4-criteria
-  const criteria = data.rubrics || s.rubrics || STANDARD_RUBRIC_PRESET;
+  useEffect(() => {
+    leaveGuard.message = dirty ? 'The scores and feedback on this page are not saved.' : '';
+    return () => { leaveGuard.message = ''; };
+  }, [dirty]);
 
-  // Initialize rubric scores if not yet set
-  const currentScores = rubricScores ?? (() => {
-    const existing = review?.rubric_scores || s.rubric_scores || {};
-    const initial = {};
-    criteria.forEach((c) => {
-      if (existing[c.criterion] !== undefined) {
-        initial[c.criterion] = Number(existing[c.criterion]);
-      } else if (c.is_auto) {
-        initial[c.criterion] = Math.round(c.max_points * autoRatio);
-      } else {
-        initial[c.criterion] = Math.round(c.max_points * 0.8);
-      }
-    });
-    return initial;
-  })();
-
-  const computedTotal = Object.values(currentScores).reduce((a, b) => a + (Number(b) || 0), 0);
-  const feedbackVal = feedback ?? review?.feedback ?? '';
-
-  const updateCriterionScore = (critName, val) => {
-    const num = Math.max(0, Number(val) || 0);
-    setRubricScores({
-      ...currentScores,
-      [critName]: num,
-    });
+  const queue = list(waiting, 'submissions').filter((x) => Number(x.submission_id) !== Number(s.submission_id));
+  const next = queue.find((x) => x.challenge_title === s.challenge_title) || queue[0];
+  const missing = rubrics.filter((c) => scores[c.id] === undefined || scores[c.id] === '');
+  const total = rubrics.reduce((sum, c) => sum + (Number(scores[c.id]) || 0), 0);
+  const passed = results.filter((r) => r.passed).length;
+  const set = (c, value) => {
+    const points = value === '' ? '' : Math.max(0, Math.min(c.max_points, Math.round(Number(value))));
+    setScores({ ...scores, [c.id]: points });
+    setDirty(true);
+    setNotice(null);
   };
 
-  const tabSwitches = activity.find((a) => a.event_type === 'tab_switch')?.event_count || 0;
-  const copyAttempts = activity.find((a) => a.event_type === 'copy_attempt')?.event_count || 0;
-  const cutAttempts = activity.find((a) => a.event_type === 'cut_attempt')?.event_count || 0;
-  const pasteAttempts = activity.find((a) => a.event_type === 'paste_attempt')?.event_count || 0;
-
-  const save = async () => {
-    if (computedTotal < 0 || computedTotal > 100) {
-      return setMsg({ kind: 'error', text: 'Total score must be between 0 and 100.' });
-    }
-    const ok = await askConfirm({
-      title: 'Save grade?',
-      message: `Save ${computedTotal}/100 and this rubric review for the submission?`,
-      confirmLabel: 'Save grade',
-    });
-    if (!ok) return;
+  const save = async (e) => {
+    e.preventDefault();
     setBusy(true);
-    setMsg({ kind: '', text: '' });
+    setNotice(null);
     try {
-      await api.gradeSubmission(submissionId, {
-        score: computedTotal,
-        feedback: feedbackVal.trim(),
-        rubric_scores: currentScores,
-      });
-      setMsg({ kind: 'success', text: 'Grade and rubric review saved successfully.' });
+      await api.review(s.submission_id, scores, feedback.trim());
+      setDirty(false);
+      setNotice(['success', 'Grade saved. The student can see it now.']);
+      reload();
+      reloadQueue();
     } catch (err) {
-      setMsg({ kind: 'error', text: err.message });
+      setNotice(['error', err.message]);
     } finally {
       setBusy(false);
     }
   };
 
+  // Stored results only say passed or failed; running again shows what the program printed.
+  const rerun = async () => {
+    setRunning(true);
+    try {
+      const res = await api.runReference(s.language, s.code, results.map((r) => ({ input: r.input, expected_output: r.expected_output })));
+      if (res.status === 'ok') setOutputs(res.results);
+      else setNotice(['error', res.message]);
+    } catch (err) {
+      setNotice(['error', err.message]);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const events = EVENTS.map(([type, one, many]) => {
+    const n = activity.filter((a) => a.event_type === type).reduce((sum, a) => sum + Number(a.event_count), 0);
+    return n > 0 && `${n} ${n === 1 ? one : many || `${one}s`}`;
+  }).filter(Boolean);
+
   return (
     <>
-      <button className="back-link" onClick={() => go('submissions')}>
-        ← Back to submissions
-      </button>
-
+      <button className="back-link" onClick={() => go('submissions')}>Submissions</button>
       <PageHead
-        eyebrow={`${s.challenge_title || 'Challenge'} · Submitted ${fmtDate(s.submitted_at)}`}
-        title={`Review ${s.student_name || 'Student'}`}
-        subtitle={`${s.room_name || 'Room'}`}
+        title={s.student_name}
+        subtitle={[s.challenge_title, s.room_name, `Submitted ${fmtDate(s.submitted_at)}`].join(' · ')}
       >
-        <span className={`status status-${s.status === 'reviewed' ? 'success' : 'warning'}`}>
-          <span className="status-dot" />{s.status === 'reviewed' ? 'Reviewed' : 'Needs review'}
-        </span>
+        {s.is_late && <Badge tone="red">Late</Badge>}
+        <StatusBadge status={s.status} />
+        {next && <button className="btn btn-secondary" onClick={() => go('review', { submissionId: next.submission_id })}>Next: {next.student_name}</button>}
       </PageHead>
 
-      <div className="review-grid">
-        <div className="review-main">
-          <section className="card">
-            <div className="section-head">
-              <div>
-                <h2>Student code</h2>
-                <p>main.{s.language === 'Python' ? 'py' : s.language === 'Java' ? 'java' : 'cpp'} · {s.language}</p>
-              </div>
-              <span className="code-lines">{(s.code || '').split('\n').length} lines</span>
-            </div>
-            <pre className="code-review">{s.code}</pre>
+      <div className="review">
+        <div className="stack">
+          <section className="panel" style={{ overflow: 'hidden' }}>
+            <div className="section-head"><h2>Program</h2><span className="muted">{s.language}</span></div>
+            <div className="code-frame"><CodeEditor language={s.language} initialValue={s.code} readOnly fontSize={fontSize} label="Student program" /></div>
           </section>
-
-          <section className="card test-list">
+          {s.compile_error && (
+            <section className="panel">
+              <div className="section-head"><h2>Compiler message</h2></div>
+              <div className="panel-body"><pre className="io">{s.compile_error}</pre></div>
+            </section>
+          )}
+          <section className="panel">
             <div className="section-head">
-              <div>
-                <h2>Automated test results</h2>
-                <p>{passedTests} of {results.length} passed</p>
+              <h2>Test cases</h2>
+              <div className="row">
+                <span className="num">{passed} of {results.length} passed</span>
+                {results.length > 0 && !s.compile_error && <button className="btn btn-secondary sm" onClick={rerun} disabled={running}>{running ? 'Running…' : 'Show program output'}</button>}
               </div>
-              <strong className="big-score">{s.final_score != null ? `${s.final_score}%` : `${Math.round(autoRatio * 100)}%`}</strong>
             </div>
             {results.map((r, i) => (
-              <div className="test-row" key={r.test_case_id ?? i}>
-                <span className={`test-icon ${r.passed ? 'pass' : 'fail'}`}>
-                  <Icon name={r.passed ? 'check' : 'x'} size={15} />
-                </span>
-                <div style={{ flex: 1 }}>
-                  <strong>Test case {i + 1}</strong>
-                  {r.is_hidden && <small style={{ marginLeft: 8, color: 'var(--muted)' }}>(Sealed test)</small>}
+              <details className="case" key={r.test_case_id} open={outputs && !r.passed ? true : undefined}>
+                <summary>
+                  <span className="grow">Case {i + 1}{r.is_hidden ? ' (hidden from students)' : ''}</span>
+                  <Badge tone={r.passed ? 'green' : 'red'}>{outputs?.[i] && !r.passed ? verdictOf(outputs[i])[0] : r.passed ? 'Passed' : 'Failed'}</Badge>
+                </summary>
+                <div>
+                  <p className="io-label">Input</p><pre className="io">{r.input}</pre>
+                  <p className="io-label">Expected output</p><pre className="io">{r.expected_output}</pre>
+                  {outputs?.[i] && <ResultBlocks result={outputs[i]} />}
                 </div>
-                <span className={`status status-${r.passed ? 'success' : 'danger'}`}>
-                  <span className="status-dot" />{r.passed ? 'Passed' : 'Failed'}
-                </span>
-              </div>
+              </details>
             ))}
           </section>
+          <p className="muted">
+            {events.length ? `While working: ${events.join(', ')}. These are signs to ask about, not proof of copying.` : 'No copy, paste or tab-switch activity was recorded.'}
+          </p>
         </div>
 
-        <aside className="review-side">
-          <section className="card">
-            <h2>Activity &amp; Integrity report</h2>
-            <p className="muted">Recorded during practical exam attempt</p>
-            <div className="activity-grid">
-              <div><Icon name="warning" /><strong>{tabSwitches}</strong><span>Tab switches</span></div>
-              <div><Icon name="file" /><strong>{copyAttempts}</strong><span>Copy attempts</span></div>
-              <div><Icon name="file" /><strong>{cutAttempts}</strong><span>Cut attempts</span></div>
-              <div><Icon name="file" /><strong>{pasteAttempts}</strong><span>Paste attempts</span></div>
-            </div>
-            {tabSwitches > 0 && (
-              <div className="integrity-note">
-                <Icon name="shield" size={17} />
-                <span><strong>Review recommended</strong>: {tabSwitches} tab switch(es) recorded during this attempt.</span>
-              </div>
-            )}
-          </section>
-
-          {/* PHASE 7: Professor Rubric Grading Panel */}
-          <section className="card review-form">
-            <div className="section-head" style={{ padding: '18px 20px 12px', border: 0 }}>
-              <div>
-                <h2>Rubric Evaluation</h2>
-                <p>Enter points per criterion (Auto-sums to total)</p>
-              </div>
-              <div className="rubric-score-total-pill">
-                <span>Total:</span>
-                <strong>{computedTotal} / 100</strong>
-              </div>
-            </div>
-
-            {msg.text && (
-              <div style={{ margin: '0 20px 12px' }}>
-                <Alert kind={msg.kind || 'info'}>{msg.text}</Alert>
-              </div>
-            )}
-
-            <div className="rubric-criteria-scores" style={{ margin: '0 20px' }}>
-              {criteria.map((c) => {
-                const currentVal = currentScores[c.criterion] ?? 0;
-                return (
-                  <div className="rubric-score-item" key={c.criterion}>
-                    <div className="rubric-score-header">
-                      <div>
-                        <strong>{c.criterion}</strong>
-                        {c.is_auto && <small className="badge-auto-pill">Auto-evaluated</small>}
-                      </div>
-                      <div className="rubric-score-input-box">
-                        <input
-                          type="number"
-                          min={0}
-                          max={c.max_points}
-                          value={currentVal}
-                          onChange={(e) => updateCriterionScore(c.criterion, e.target.value)}
-                        />
-                        <span>/ {c.max_points} pts</span>
-                      </div>
-                    </div>
-                    {c.description && <p className="rubric-score-desc">{c.description}</p>}
+        <form className="panel review-side" onSubmit={save}>
+          <div className="section-head">
+            <div className="score-total"><strong>{total}</strong><span className="muted">/ 100</span></div>
+            {missing.length > 0 && <span className="muted">{missing.length} left to score</span>}
+          </div>
+          <div className="panel-body" style={{ paddingTop: 0 }}>
+            <ul className="rubric">
+              {rubrics.map((c) => (
+                <li key={c.id}>
+                  <div className="rubric-head">
+                    <strong>{c.criterion}</strong>
+                    <span className="pts">
+                      <input className="score-input" type="number" min={0} max={c.max_points} aria-label={`Points for ${c.criterion}`} value={scores[c.id] ?? ''} onChange={(e) => set(c, e.target.value)} /> / {c.max_points}
+                    </span>
                   </div>
-                );
-              })}
-            </div>
-
-            <div className="field" style={{ marginTop: 16 }}>
-              <span>Faculty Feedback</span>
-              <textarea
-                rows={4}
-                value={feedbackVal}
-                onChange={(e) => setFeedback(e.target.value)}
-                placeholder="Constructive feedback on student logic, efficiency, and code style..."
-              />
-            </div>
-
-            <button className="btn btn-primary full" onClick={save} disabled={busy}>
-              {busy ? 'Saving review…' : `Save Review (${computedTotal} pts)`}
-            </button>
-          </section>
-        </aside>
+                  {c.description && <p>{c.description}</p>}
+                  {c.is_auto && <p>Filled in from the tests: {passed} of {results.length} passed.</p>}
+                  {c.levels.length > 0 && (
+                    <div className="levels">
+                      {c.levels.map((l) => (
+                        <button key={l.label} type="button" aria-pressed={scores[c.id] === l.points} onClick={() => set(c, l.points)}><b>{l.points}</b>{l.label}</button>
+                      ))}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <Field label="Feedback" optional>
+              <textarea rows={4} value={feedback} onChange={(e) => { setFeedback(e.target.value); setDirty(true); }} />
+            </Field>
+            {notice && <Alert kind={notice[0]}>{notice[1]}</Alert>}
+            <button className="btn btn-primary full" disabled={busy || missing.length > 0}>{busy ? 'Saving…' : s.status === 'reviewed' ? 'Update grade' : 'Save grade'}</button>
+            {missing.length > 0 && <p className="muted" style={{ fontSize: 13, marginTop: 8 }}>Still to score: {missing.map((c) => c.criterion).join(', ')}.</p>}
+          </div>
+        </form>
       </div>
     </>
   );
