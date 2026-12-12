@@ -408,3 +408,4 @@ This section replaces anything above that disagrees with it (older UI descriptio
 - **Grader outage:** submitting returns 503 and does not use up the attempt.
 - **Frontend:** hash URLs (`#/class/4/people`), styles in `styles/app.css` and `styles/workspace.css`, design rules in `DESIGN.md`.
 - **Admin import:** new accounts without a password get a random one, downloaded once as CSV. Re-importing keeps existing passwords.
+- **Offline switch:** fixes for `./coderoom start --switch` are on branch `offline-switch-fixes`, not yet merged and not yet tried on a real switch.
