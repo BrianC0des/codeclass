@@ -24,7 +24,7 @@ echo "Students on the switch can open:"
 while IFS= read -r ip_cidr; do
   ip="${ip_cidr%%/*}"
   [[ -n "$ip" ]] && echo "  http://${ip}:${PORT}"
-done < <(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}')
+done < <(ip -4 -o addr show scope global 2>/dev/null | awk '$2 !~ /^(docker|br-|veth|tailscale)/ {print $4}')
 echo
 echo "Health check: http://127.0.0.1:${PORT}/api/health"
 echo "Press Ctrl+C to stop."
