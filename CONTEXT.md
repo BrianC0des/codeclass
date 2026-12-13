@@ -419,3 +419,10 @@ Full results: `docs/FINAL_VERIFICATION.md`.
 - **Demo accounts** are created only when missing. `php scripts/seed_demo_accounts.php --reset` resets them.
 - **One-time codes:** 5 guesses, never logged. Offline, an admin resets passwords.
 - **Rubrics:** criteria and points lock after the first submission.
+
+## 24. Figma Make import setup
+
+- Added `.figma/make/install`, `.figma/make/dev`, and `.figma/make/dev.json`.
+- `figma make verify-bootstrap` passes and the supervised preview renders the React/Vite landing page with HMR.
+- The Make sandbox does not provide PHP, so this preview is frontend-only; API, MySQL, session, and grader behavior still require the documented PHP/Docker environment.
+- Figma deployment and deploy-preview are intentionally not configured because the static hosting adapter cannot run the required PHP backend. `figma make verify-deploy-preview --skip` completed successfully.
