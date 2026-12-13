@@ -4,10 +4,6 @@ export function RubricLevels({ levels, selected, onSelect }) {
 
   return (
     <div className="levels">
-      <div className="levels-head" aria-hidden="true">
-        <span>Description</span>
-        <span>Score</span>
-      </div>
       {levels.map((level) => {
         const className = `level-row ${selected === level.points ? 'picked' : ''}`;
         const content = <><span>{level.label}</span><b>{level.points}</b></>;
