@@ -13,6 +13,8 @@ function StudentHome({ go, archivedView = false }) {
 
   const rooms = list(data, 'rooms').filter((r) => isArchived(r) === archivedView);
   const next = list(dash?.challenges).filter((c) => !isDone(c) && !isMissing(c) && !isSealed(c)).sort(byDeadline).slice(0, 3);
+  const missing = list(dash?.challenges).filter(isMissing).sort(byDeadline).slice(0, 3);
+  const graded = list(dash?.challenges).filter((c) => c.status === 'reviewed').slice(-3).reverse();
 
   const leave = async (r) => {
     const ok = await askConfirm({ title: `Leave ${r.name}?`, message: 'You will lose access to its challenges and results. You can join again with the class code.', confirmLabel: 'Leave class', tone: 'danger' });
@@ -28,7 +30,26 @@ function StudentHome({ go, archivedView = false }) {
       <Alert>{problem || error}</Alert>
       {loading ? <Loading /> : !error && (
         <div className="stack" style={{ gap: 26 }}>
-          <div>
+          {!archivedView && next.length > 0 && (
+            <section className="dashboard-section priority-section">
+              <div className="section-title">
+                <div><h2>Due next</h2><p>Work that needs your attention first.</p></div>
+                <button className="text-link" onClick={() => go('todo')}>See all work</button>
+              </div>
+              <WorkList items={next} go={go} showClass />
+            </section>
+          )}
+          {!archivedView && missing.length > 0 && (
+            <section className="dashboard-section">
+              <div className="section-title">
+                <div><h2>Missing</h2><p>Past-due work that has not been submitted.</p></div>
+                <button className="text-link" onClick={() => go('todo')}>View missing work</button>
+              </div>
+              <WorkList items={missing} go={go} showClass />
+            </section>
+          )}
+          <section className="dashboard-section">
+            <div className="section-title"><div><h2>{archivedView ? 'Archived classes' : 'Your classes'}</h2>{!archivedView && <p>Classrooms you are enrolled in.</p>}</div></div>
             <ClassList
               rooms={rooms}
               onOpen={(r) => go('student-room', { roomId: r.room_id })}
@@ -43,14 +64,11 @@ function StudentHome({ go, archivedView = false }) {
                 ? <Empty title="No archived classes" />
                 : <Empty title="You are not in a class yet">Ask your professor for the class code, then choose Join a class.</Empty>}
             />
-          </div>
-          {next.length > 0 && (
-            <section>
-              <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
-                <h2>Due next</h2>
-                <button className="text-link" onClick={() => go('todo')}>See all work</button>
-              </div>
-              <WorkList items={next} go={go} showClass />
+          </section>
+          {!archivedView && graded.length > 0 && (
+            <section className="dashboard-section">
+              <div className="section-title"><div><h2>Recently graded</h2><p>Your latest reviewed submissions and feedback.</p></div></div>
+              <WorkList items={graded} go={go} showClass />
             </section>
           )}
         </div>

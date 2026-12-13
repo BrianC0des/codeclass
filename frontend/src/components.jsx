@@ -190,7 +190,6 @@ export function PasswordInput({
         type="button"
         className="password-toggle-btn"
         onClick={() => setVisible(!visible)}
-        tabIndex={-1}
         title={visible ? 'Hide password' : 'Show password'}
         aria-label={visible ? 'Hide password' : 'Show password'}
       >
@@ -248,10 +247,36 @@ export function Field({ label, hint, error, optional, children }) {
 }
 
 export function Modal({ title, subtitle, onClose, children, wide }) {
+  const dialogRef = useRef(null);
   useEffect(() => {
-    const onKey = (e) => e.key === 'Escape' && onClose();
+    const previous = document.activeElement;
+    const dialog = dialogRef.current;
+    const focusable = () => [...dialog.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])')];
+    if (!dialog.contains(document.activeElement)) focusable()[0]?.focus();
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+      if (e.key === 'Tab') {
+        const items = focusable();
+        if (!items.length) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if (previous instanceof HTMLElement) previous.focus();
+    };
   }, [onClose]);
   return (
     <div
@@ -259,9 +284,11 @@ export function Modal({ title, subtitle, onClose, children, wide }) {
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
+        ref={dialogRef}
         className={`modal${wide ? ' wide' : ''}`}
         role="dialog"
         aria-modal="true"
+        aria-label={title}
       >
         <div className="modal-head">
           <div>

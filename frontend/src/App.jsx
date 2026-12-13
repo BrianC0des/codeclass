@@ -283,10 +283,14 @@ function AppInner() {
   const active = PARENT[view.name] || view.name;
   const roomScreen = role === 'professor' ? 'prof-room' : 'student-room';
   const termLabel = term ? `${term.active_semester}, ${term.active_school_year}` : '';
+  const currentRoom = rooms.find((r) => Number(r.room_id) === Number(p.roomId));
+  const currentLabel = currentRoom?.name || NAV[role].find(([name]) => name === active)?.[1] || 'CodeRoom';
+  const roleLabel = { admin: 'Administration', professor: 'Teaching workspace', student: 'Student workspace' }[role];
   const toggleNav = () => setCollapsed((c) => { store.set('coderoom.sidebarCollapsed', c ? '0' : '1'); return !c; });
 
   return (
     <div className={`app-shell${collapsed ? ' collapsed' : ''}${navOpen ? ' nav-open' : ''}`}>
+      <a className="skip-link" href="#main-content">Skip to main content</a>
       <aside className="sidebar">
         <button type="button" className="brand" onClick={() => go(ROUTES[role].home[0])} aria-label="CodeRoom, go to start">
           <i>&lt;/&gt;</i><span>CodeRoom</span>
@@ -325,11 +329,15 @@ function AppInner() {
         <header className="topbar">
           <button type="button" className="icon-btn only-mobile" aria-label="Open menu" onClick={() => setNavOpen(true)}><Icon name="menu" size={20} /></button>
           <button type="button" className="icon-btn not-mobile" aria-label={collapsed ? 'Expand menu' : 'Collapse menu'} onClick={toggleNav}><Icon name="menu" size={18} /></button>
+          <div className="topbar-context">
+            <small>{roleLabel}</small>
+            <strong>{currentLabel}</strong>
+          </div>
           {termLabel && (role === 'student'
             ? <span className="term-badge">{termLabel}</span>
             : <button type="button" className="term-badge" onClick={() => setEditingTerm(true)} title="Change the school term">{termLabel}</button>)}
         </header>
-        <main className="main-content">{screen}</main>
+        <main className="main-content" id="main-content" tabIndex={-1}>{screen}</main>
       </div>
 
       {editingTerm && (
@@ -339,7 +347,7 @@ function AppInner() {
   );
 }
 
-const AVATAR_COLORS = ['#9b1c31', '#1f56b5', '#17734a', '#8a5a00', '#6b3fa0', '#0f6e7a', '#454952'];
+const AVATAR_COLORS = ['#4f46e5', '#4038c9', '#16805b', '#a66108', '#6d5bd0', '#2e6f8e', '#465166'];
 const SETTINGS_KEY = 'coderoom.settings';
 const DEFAULT_SETTINGS = { editorFontSize: 14, tabSize: 4, editorTheme: 'light' };
 

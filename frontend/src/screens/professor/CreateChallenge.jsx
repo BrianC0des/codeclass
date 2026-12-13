@@ -133,7 +133,7 @@ function Builder({ existing, room, others, students, go, settings }) {
       else await api.createChallenge({ ...body, room_id: room.room_id });
       leaveGuard.message = '';
       setDirty(false);
-      go('prof-room', { roomId: room.room_id });
+      go('prof-room', { roomId: room.room_id, tab: 'classwork' });
     } catch (err) {
       setError(err.message);
       setBusy(false);
@@ -146,7 +146,7 @@ function Builder({ existing, room, others, students, go, settings }) {
 
   return (
     <>
-      <button className="back-link" onClick={() => go('prof-room', { roomId: room.room_id })}>{room.name}</button>
+      <button className="back-link" onClick={() => go('prof-room', { roomId: room.room_id, tab: 'classwork' })}>{room.name}</button>
       <PageHead title={old ? 'Edit challenge' : 'New challenge'} />
       {existing?.submission_count > 0 && (
         <Alert kind="warning">

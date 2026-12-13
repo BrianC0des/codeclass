@@ -8,7 +8,7 @@ import { deleteClass, toggleArchive } from './roomActions.js';
 
 const fileName = (room, what) => `${room.name.replace(/[^\w-]+/g, '_')}_${what}`;
 
-export function ProfRoomView({ roomId, tab = 'challenges', go }) {
+export function ProfRoomView({ roomId, tab = 'stream', go }) {
   const askConfirm = useConfirm();
   const { data, error, loading, reload } = useLoad(() => api.room(roomId), [roomId]);
   const [dialog, setDialog] = useState('');
@@ -31,7 +31,8 @@ export function ProfRoomView({ roomId, tab = 'challenges', go }) {
     if (ok) attempt(async () => { await api.deleteChallenge(c.challenge_id); setNotice(['success', `${c.title} was deleted.`]); reload(); });
   };
 
-  const tabs = [['challenges', 'Challenges', challenges.length], ['announcements', 'Announcements', posts.length], ['people', 'Students', students.length], ['monitor', 'Live monitor']];
+  const currentTab = { announcements: 'stream', challenges: 'classwork' }[tab] || tab;
+  const tabs = [['stream', 'Stream', posts.length], ['classwork', 'Classwork', challenges.length], ['people', 'People', students.length], ['grades', 'Grades'], ['monitor', 'Live monitor']];
   return (
     <>
       <PageHead title={room.name} subtitle={[room.subject_code, room.section, room.semester, room.school_year, archived && 'Archived'].filter(Boolean).join(' · ')}>
@@ -49,11 +50,12 @@ export function ProfRoomView({ roomId, tab = 'challenges', go }) {
       {notice && <Alert kind={notice[0]}>{notice[1]}</Alert>}
       <div className="tabs">
         {tabs.map(([key, label, count]) => (
-          <button key={key} className={tab === key ? 'active' : ''} aria-pressed={tab === key} onClick={() => go('prof-room', { roomId, tab: key })}>{label} {count !== undefined && <span>{count}</span>}</button>
+          <button key={key} className={currentTab === key ? 'active' : ''} aria-pressed={currentTab === key} onClick={() => go('prof-room', { roomId, tab: key })}>{label} {count !== undefined && <span>{count}</span>}</button>
         ))}
       </div>
 
-      {tab === 'challenges' && (
+      {currentTab === 'stream' && <Posts roomId={room.room_id} posts={posts} canPost onChanged={reload} />}
+      {currentTab === 'classwork' && (
         <div className="panel">
           {challenges.length === 0 ? <Empty title="No challenges yet">Post one and students see it right away, or at the opening time you set.</Empty> : (
             <Paginated items={challenges}>{(page) => (
@@ -80,8 +82,7 @@ export function ProfRoomView({ roomId, tab = 'challenges', go }) {
           )}
         </div>
       )}
-      {tab === 'announcements' && <Posts roomId={room.room_id} posts={posts} canPost onChanged={reload} />}
-      {tab === 'people' && (
+      {currentTab === 'people' && (
         <div className="panel">
           {students.length === 0 ? <Empty title="No students yet">Give them the class code {room.join_code}.</Empty> : (
             <Paginated items={students} pageSize={25}>{(page) => (
@@ -103,7 +104,21 @@ export function ProfRoomView({ roomId, tab = 'challenges', go }) {
           )}
         </div>
       )}
-      {tab === 'monitor' && <Monitor room={room} challenges={challenges} go={go} />}
+      {currentTab === 'grades' && (
+        <div className="panel">
+          {students.length === 0 ? <Empty title="No grades yet">Grades appear after students join and submit classwork.</Empty> : (
+            <Paginated items={students} pageSize={25}>{(page) => (
+              <div className="table-wrap"><table>
+                <thead><tr><th>Student</th><th>Section</th><th>Submitted</th><th>Average grade</th></tr></thead>
+                <tbody>{page.map((s) => (
+                  <tr key={s.user_id}><td><strong>{s.last_name}, {s.first_name}</strong><small>{s.student_number || s.email}</small></td><td>{s.section || '—'}</td><td className="num">{s.completed_count} of {challenges.length}</td><td className="num">{s.avg_score ?? '—'}</td></tr>
+                ))}</tbody>
+              </table></div>
+            )}</Paginated>
+          )}
+        </div>
+      )}
+      {currentTab === 'monitor' && <Monitor room={room} challenges={challenges} go={go} />}
 
       {dialog === 'edit' && <RoomForm room={room} onClose={() => setDialog('')} onSaved={() => { setDialog(''); setNotice(['success', 'Class saved.']); reload(); }} />}
       {dialog === 'import' && <ImportModal roomId={room.room_id} onClose={() => setDialog('')} onImported={(n) => { setDialog(''); setNotice(['success', `Imported ${n} challenge${n === 1 ? '' : 's'}.`]); reload(); }} />}

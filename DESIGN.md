@@ -1,51 +1,109 @@
 ---
 name: CodeRoom
-description: Programming classes, challenges and grading that run on a school's own lab server
+description: Offline-first programming classrooms, assessment and grading for university labs
 colors:
-  ink: "#1b1d22"
-  muted: "#686d78"
-  line: "#e2e3e6"
-  surface: "#ffffff"
-  canvas: "#f6f6f7"
-  brand: "#9b1c31"
-  link: "#1f56b5"
-  success: "#17734a"
-  warning: "#8a5a00"
-  danger: "#b3261e"
+  primary: "#4F46E5"
+  primaryDark: "#4038C9"
+  primarySoft: "#EEEDFF"
+  ink: "#18202F"
+  muted: "#687183"
+  line: "#E5E7ED"
+  surface: "#FFFFFF"
+  canvas: "#F6F7F9"
+  sidebar: "#10172A"
+  success: "#16805B"
+  warning: "#A66108"
+  danger: "#C43D4F"
 typography:
   body: { fontFamily: "IBM Plex Sans", fontSize: "15px", lineHeight: 1.5 }
   code: { fontFamily: "IBM Plex Mono" }
-rounded: { control: "6px", panel: "8px", dialog: "10px" }
+rounded: { control: "6px", panel: "8px", dialog: "12px" }
 ---
 
-## Overview
+# CodeRoom design system
 
-CodeRoom is a tool people use for hours in a computer lab. Screens are quiet, dense enough to scan, and say what things are in plain words. Tokens live in `frontend/src/styles/app.css`; the coding workspace has its own light and dark palette in `workspace.css`.
+## Product character
 
-## Colour
+CodeRoom is a serious university coding environment used for hours at a time. It combines the organizational clarity of a classroom tool with the density and precision of a developer tool. The interface is quiet, direct and task-led. It does not use decorative gradients, glass effects, oversized statistics or multicolored cards.
 
-- Crimson (`--brand`) marks identity and where you are: the logo, the current menu item, the current tab. Never a button.
-- Ink (`--ink`) is the main action. One primary button per view.
-- Green, amber and red only mean pass, waiting and fail, and always come with a word.
+## Foundations
 
-## Type
+### Color
 
-IBM Plex Sans and Mono, bundled from npm (`@fontsource`), so nothing is fetched from the internet. Three weights: 400, 500, 600. Labels are sentence case.
+- Indigo is the brand and interaction color. It marks primary actions, links, focus, active tabs and selected navigation.
+- The dark navy sidebar anchors the product identity. Content surfaces remain neutral and bright.
+- Green, amber and red communicate only success, waiting/risk and failure. A word or icon always accompanies the color.
+- Page backgrounds use `#F6F7F9`; working surfaces use white. Borders, not heavy shadows, establish most structure.
 
-## Layout
+### Typography
 
-- App shell: sidebar with the person's classes, one content column up to 1180px.
-- Classes and work are lists, not card grids. Tables are for comparing people.
-- Coding workspace (`#/challenge/:id`) fills the window: statement on the left, editor over output on the right, both dividers draggable and keyboard operable.
-- Below 900px the sidebar becomes a drawer and the workspace stacks.
+- IBM Plex Sans and IBM Plex Mono are bundled from npm for offline use.
+- The type scale is 12, 13, 14, 15, 17, 20, 24 and 30px.
+- Page titles are 24px/600. Section titles are 17px/600. Body text is 15px/400.
+- Code, class codes, changing numeric values and terminal output use the mono face or tabular numerals.
+- Labels and actions use sentence case.
 
-## Rubrics
+### Spacing and shape
 
-One rubric, shown the same way in four places: the builder, the workspace's Grading tab, the review panel and the result. Test criteria are filled in automatically; everything else starts empty until a person scores it.
+- Spacing scale: 4, 8, 12, 16, 20, 24, 32 and 40px.
+- Controls use a 6px radius, panels 8px and dialogs 12px.
+- Controls are at least 38px high on desktop and 44px on narrow/touch layouts.
+- Shadows are reserved for floating menus and dialogs. Persistent panels use a subtle border.
 
-## Don't
+## Application shell
 
-- Gradients, banners on class cards, icon tiles, uppercase eyebrow labels, rows of stat cards.
-- Numbers, logs or statuses that are not real data.
-- Settings that do nothing.
-- Anything loaded from a CDN.
+- Desktop uses a 248px dark sidebar, a restrained top context bar and a content column up to 1280px.
+- The sidebar contains only role-level navigation plus the user's active classes. Classroom-specific navigation lives inside the classroom.
+- Student navigation: Classes, To-do, Archived classes, Settings.
+- Professor navigation: Classes, Submissions, Archived classes, Settings.
+- Administrator navigation: Overview, People, Schools, Settings.
+- Below 900px the sidebar becomes a modal drawer. The top bar remains visible and provides the menu trigger and current context.
+
+## Classroom architecture
+
+Every classroom uses the same mental model:
+
+1. **Stream** — announcements and class updates.
+2. **Classwork** — coding challenges and deadlines.
+3. **People** — professor and roster information.
+4. **Grades** — submission state, scores and feedback.
+
+Professors also have **Live monitor**, because it is an active lab-management tool rather than course content.
+
+## Workflow priorities
+
+- Student home: due next, missing work, classes, recently graded work.
+- Professor home: submissions waiting for review, class activity summary, managed classes.
+- Administrator: actionable people and school management before aggregate counts.
+- Lists are preferred for work and classes; tables are used when users need to compare records.
+
+## Coding workspace
+
+- The workspace fills the viewport and protects editor space.
+- Desktop: statement panel on the left; editor above terminal/test output on the right. Both dividers remain keyboard operable.
+- Tablet: statement, editor and output stack without hiding controls.
+- Mobile: controls wrap, tabs scroll, and output/test details become one-column.
+- Run is secondary; Submit is the single primary action. Save, deadline and execution state remain visible without competing with the code.
+
+## Components and states
+
+- Primary buttons are indigo, secondary buttons are white with a neutral border, and destructive buttons are red.
+- Focus uses a visible 2px indigo ring.
+- Tabs use an indigo underline and do not rely on color alone; active state is also conveyed by placement and weight.
+- Empty states explain the surface and offer one supported next action where one exists.
+- Loading, error, success, disabled and empty states use the same spacing and type system as loaded content.
+- Dialogs close with Escape, use explicit action labels and keep destructive actions visually distinct.
+
+## Accessibility and motion
+
+- Target WCAG 2.2 AA contrast and keyboard completion for every workflow.
+- Native controls are preferred. Icon-only actions require accessible names.
+- Motion is limited to short, interruptible state transitions. `prefers-reduced-motion` removes nonessential movement.
+- Input text is at least 16px on narrow screens to prevent mobile browser zoom.
+
+## Do not
+
+- Add unsupported settings, analytics, notifications or assignment types.
+- Use gradients, glassmorphism, rainbow status cards, icon tiles or decorative charts.
+- Load fonts, icons or images from a CDN.
+- trade editor space for decorative product chrome.

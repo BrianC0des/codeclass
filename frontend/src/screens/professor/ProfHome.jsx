@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../../api.js';
-import { Alert, CopyCode, Empty, Figures, Loading, PageHead, RowMenu, useConfirm, useLoad } from '../../components.jsx';
+import { Alert, CopyCode, Empty, Figures, Loading, PageHead, RowMenu, fmtDate, useConfirm, useLoad } from '../../components.jsx';
 import { ClassList, isArchived, list } from '../../components/Classes.jsx';
 import { RoomForm } from './RoomForm.jsx';
 import { deleteClass, toggleArchive } from './roomActions.js';
@@ -23,6 +23,24 @@ function ProfHome({ go, term, archivedView = false }) {
         {!archivedView && <button className="btn btn-primary" onClick={() => setCreating(true)}>Create a class</button>}
       </PageHead>
       <Alert>{problem || error}</Alert>
+      {!archivedView && dash?.pending_reviews?.length > 0 && (
+        <section className="dashboard-section priority-section">
+          <div className="section-title">
+            <div><h2>Waiting for review</h2><p>Graded test runs that still need your rubric score or feedback.</p></div>
+            <button className="text-link" onClick={() => go('submissions')}>Open all submissions</button>
+          </div>
+          <div className="panel">
+            <ul className="list">
+              {dash.pending_reviews.slice(0, 5).map((s) => (
+                <li key={s.submission_id}><div className="list-row">
+                  <div className="grow"><button type="button" className="title" onClick={() => go('review', { submissionId: s.submission_id })}>{s.student_name}</button><small>{s.challenge_title} · Submitted {fmtDate(s.submitted_at)}</small></div>
+                  <button className="btn btn-secondary sm" onClick={() => go('review', { submissionId: s.submission_id })}>Review</button>
+                </div></li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
       {!archivedView && dash && rooms.length > 0 && (
         <div className="row wrap" style={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
           <Figures items={[
@@ -35,22 +53,25 @@ function ProfHome({ go, term, archivedView = false }) {
         </div>
       )}
       {loading ? <Loading /> : !error && (
-        <ClassList
-          rooms={rooms}
-          onOpen={(r) => go('prof-room', { roomId: r.room_id })}
-          describe={(r) => [r.subject_code, r.section, `${r.student_count ?? 0} students`, `${r.challenge_count ?? 0} challenges`].filter(Boolean).join(' · ')}
-          renderSide={(r) => (
-            <>
-              {!archivedView && <CopyCode code={r.join_code} />}
-              <RowMenu items={[
-                { label: archivedView ? 'Restore class' : 'Archive class', icon: 'archive', onClick: () => act(toggleArchive, r) },
-                { label: 'Delete class', icon: 'trash', danger: true, onClick: () => act(deleteClass, r) },
-              ]} />
-            </>
-          )}
-          empty={archivedView ? <Empty title="No archived classes" />
-            : <Empty title="Create your first class">Students join with the code you get, then you can post challenges.</Empty>}
-        />
+        <section className="dashboard-section">
+          {!archivedView && <div className="section-title"><div><h2>Your classes</h2><p>Classrooms you currently teach.</p></div></div>}
+          <ClassList
+            rooms={rooms}
+            onOpen={(r) => go('prof-room', { roomId: r.room_id })}
+            describe={(r) => [r.subject_code, r.section, `${r.student_count ?? 0} students`, `${r.challenge_count ?? 0} challenges`].filter(Boolean).join(' · ')}
+            renderSide={(r) => (
+              <>
+                {!archivedView && <CopyCode code={r.join_code} />}
+                <RowMenu items={[
+                  { label: archivedView ? 'Restore class' : 'Archive class', icon: 'archive', onClick: () => act(toggleArchive, r) },
+                  { label: 'Delete class', icon: 'trash', danger: true, onClick: () => act(deleteClass, r) },
+                ]} />
+              </>
+            )}
+            empty={archivedView ? <Empty title="No archived classes" />
+              : <Empty title="Create your first class">Students join with the code you get, then you can post challenges.</Empty>}
+          />
+        </section>
       )}
       {creating && <RoomForm term={term} onClose={() => setCreating(false)} onSaved={(room) => { setCreating(false); go('prof-room', { roomId: room.room_id }); }} />}
     </>

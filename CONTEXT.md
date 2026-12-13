@@ -426,3 +426,13 @@ Full results: `docs/FINAL_VERIFICATION.md`.
 - `figma make verify-bootstrap` passes and the supervised preview renders the React/Vite landing page with HMR.
 - The Make sandbox does not provide PHP, so this preview is frontend-only; API, MySQL, session, and grader behavior still require the documented PHP/Docker environment.
 - Figma deployment and deploy-preview are intentionally not configured because the static hosting adapter cannot run the required PHP backend. `figma make verify-deploy-preview --skip` completed successfully.
+
+## 25. Indigo product redesign
+
+- Added the repository-backed redesign architecture and audit in `docs/PRODUCT_REDESIGN.md`; `DESIGN.md` now defines the original indigo identity (`#4F46E5`) as the product-wide interaction and brand system.
+- Reworked the shared shell with a dark navy sidebar, contextual top bar, indigo actions/focus states, clearer content hierarchy, responsive touch targets and skip navigation.
+- Standardized classroom navigation as Stream, Classwork, People and Grades. Professors retain Live monitor as a supported classroom tool.
+- Student home now prioritizes due, missing and recently graded work around enrolled classes. Professor home surfaces the real pending-review queue before managed classes.
+- Updated the full-window coding workspace to use the same indigo identity while preserving its light/dark IDE modes, resizable panes, terminal and test-case workflows.
+- Improved reusable dialog focus trapping/restoration and keyboard access to password visibility controls.
+- `cd frontend && npm run build` passes. The public landing/auth surface was visually checked in Make; authenticated student, professor, admin and coding screens were not runtime-checked because the Make sandbox has no PHP/MySQL backend.
