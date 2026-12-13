@@ -42,7 +42,7 @@ function ProfHome({ go, term, archivedView = false }) {
         </section>
       )}
       {!archivedView && dash && rooms.length > 0 && (
-        <div className="row wrap" style={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
+        <section className="dashboard-summary" aria-label="Teaching summary">
           <Figures items={[
             ['Students', dash.students],
             ['Submissions', dash.submissions],
@@ -50,7 +50,7 @@ function ProfHome({ go, term, archivedView = false }) {
             ['Waiting for review', dash.pending_count],
           ]} />
           {dash.pending_count > 0 && <button className="btn btn-secondary" onClick={() => go('submissions')}>Review submissions</button>}
-        </div>
+        </section>
       )}
       {loading ? <Loading /> : !error && (
         <section className="dashboard-section">

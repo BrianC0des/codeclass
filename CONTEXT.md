@@ -438,4 +438,5 @@ Full results: `docs/FINAL_VERIFICATION.md`.
 - Student home now prioritizes due, missing and recently graded work around enrolled classes. Professor home surfaces the real pending-review queue before managed classes.
 - Updated the full-window coding workspace to use the same indigo identity while preserving its light/dark IDE modes, resizable panes, terminal and test-case workflows.
 - Improved reusable dialog focus trapping/restoration and keyboard access to password visibility controls.
+- Compared the current product with upstream `main` (the older initial implementation) and classroom-oriented patterns. The shared Classes surface now uses responsive classroom cards with clear course metadata/actions, while the professor overview groups real teaching metrics into one scan-friendly summary. No unsupported Google Classroom features were copied.
 - `cd frontend && npm run build` passes. The public landing/auth surface was visually checked in Make; the login API was also verified against the isolated Make database.

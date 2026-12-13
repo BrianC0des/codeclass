@@ -28,19 +28,19 @@ export function ClassList({ rooms, empty, renderSide, onOpen, describe }) {
           )}
         </div>
       )}
-      <ul className="panel list">
+      <ul className="class-grid">
         {shown.map((r) => (
-          <li key={r.room_id}>
-            <div className="list-row">
-              <div className="grow">
+          <li className="class-card" key={r.room_id}>
+            <div className="class-card-main">
+              <div className="class-card-copy">
                 <button type="button" className="title" onClick={() => onOpen(r)}>{r.name}</button>
                 <small>{describe(r)}</small>
               </div>
-              <div className="side">{renderSide(r)}</div>
+              <div className="class-card-actions">{renderSide(r)}</div>
             </div>
           </li>
         ))}
-        {shown.length === 0 && <li><Empty title="No class matches">Try another search.</Empty></li>}
+        {shown.length === 0 && <li className="panel class-grid-empty"><Empty title="No class matches">Try another search.</Empty></li>}
       </ul>
     </>
   );
