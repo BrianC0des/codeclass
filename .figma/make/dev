@@ -7,6 +7,8 @@ cd "$ROOT_DIR"
 docker rm -f coderoom-figma-php-server >/dev/null 2>&1 || true
 docker run -d --name coderoom-figma-php-server \
   --network host \
+  -e FIGMA=1 \
+  -e "FIGMA_PUBLIC_URL=${FIGMA_PUBLIC_URL:-}" \
   -v "$ROOT_DIR:/app" \
   -w /app \
   coderoom-figma-php \

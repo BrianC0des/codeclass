@@ -426,6 +426,7 @@ Full results: `docs/FINAL_VERIFICATION.md`.
 - `figma make verify-bootstrap` passes. The supervised preview runs React/Vite with HMR plus PHP 8.3 and an isolated MySQL 8.4 database, so registration, sessions and role screens work in Make.
 - The Make database is separate from the user's local/lab database. Its private password and generated demo-account credentials are git-ignored; a user can also create a student account through the offline OTP flow.
 - PHP/MySQL run through host-networked Docker containers because bridge networking is disabled in the Make sandbox.
+- The PHP origin check accepts the exact `FIGMA_PUBLIC_URL` only when `FIGMA=1` and the proxy connection is loopback; unrelated origins remain blocked.
 - Figma deployment and deploy-preview are intentionally not configured because the static hosting adapter cannot run the required PHP backend. `figma make verify-deploy-preview --skip` completed successfully.
 
 ## 25. Indigo product redesign

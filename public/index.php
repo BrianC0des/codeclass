@@ -13,15 +13,20 @@ set_exception_handler(function (Throwable $e) {
     exit;
 });
 
-// The site and its API share one origin. The only other origin allowed is the Vite dev server,
-// which proxies from this machine on port 5173.
+// The site and its API share one origin. Development proxies are accepted only over loopback.
+// Make additionally supplies its exact public preview origin to the FIGMA-gated PHP container.
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
 if ($origin !== '') {
     $parts = parse_url($origin);
     $originHost = strtolower(($parts['host'] ?? '') . (isset($parts['port']) ? ':' . $parts['port'] : ''));
     $sameOrigin = $originHost !== '' && $originHost === strtolower($_SERVER['HTTP_HOST'] ?? '');
-    $devProxy = ($parts['port'] ?? 0) === 5173 && in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true);
-    if (!$sameOrigin && !$devProxy && !in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true)) {
+    $loopback = in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true);
+    $devProxy = $loopback && ($parts['port'] ?? 0) === 5173;
+    $figmaUrl = getenv('FIGMA_PUBLIC_URL') ?: '';
+    $figmaParts = $figmaUrl !== '' ? parse_url($figmaUrl) : [];
+    $figmaHost = strtolower(($figmaParts['host'] ?? '') . (isset($figmaParts['port']) ? ':' . $figmaParts['port'] : ''));
+    $figmaProxy = getenv('FIGMA') === '1' && $loopback && $figmaHost !== '' && $originHost === $figmaHost;
+    if (!$sameOrigin && !$devProxy && !$figmaProxy && !in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true)) {
         http_response_code(403);
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode(['error' => 'Cross-site request refused.']);
