@@ -69,6 +69,8 @@ export const api = {
   },
   changePassword: (current_password, new_password) => post('/change-password', { current_password, new_password }),
   login: (email, password) => post('/login', { email, password }),
+  previewAuth: () => get('/preview-auth'),
+  previewLogin: (role) => post('/preview-auth', { role }),
   logout: () => post('/logout'),
   me: () => get('/me'),
 

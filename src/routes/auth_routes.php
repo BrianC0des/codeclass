@@ -15,6 +15,12 @@ function format_user_payload(array $user): array
     return format_user_session($user);
 }
 
+function is_figma_preview_request(): bool
+{
+    return getenv('FIGMA') === '1'
+        && in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true);
+}
+
 function issue_user_otp(PDO $pdo, int $userId, string $email, string $purpose, string $subject, string $label): array
 {
     if (throttle_hit('otp-send:' . $userId, 600) > OTP_MAX_SENDS) {
@@ -54,6 +60,43 @@ function reject_wrong_code(PDO $pdo, int $userId, string $otpHash, string $messa
 
 function handle_auth_routes(string $method, string $path): bool
 {
+    if ($method === 'GET' && $path === '/api/preview-auth') {
+        json_response(['enabled' => is_figma_preview_request()]);
+        return true;
+    }
+
+    if ($method === 'POST' && $path === '/api/preview-auth') {
+        if (!is_figma_preview_request()) {
+            json_error('Endpoint not found', 404);
+        }
+        $body = read_json();
+        $role = (string)($body['role'] ?? '');
+        $accounts = [
+            'student' => 'student1@wmsu.edu.ph',
+            'professor' => 'prof@wmsu.edu.ph',
+            'admin' => 'admin@wmsu.edu.ph',
+        ];
+        if (!isset($accounts[$role])) {
+            json_error('Choose a valid preview role.');
+        }
+        $stmt = db()->prepare('
+            SELECT user_id, first_name, middle_name, last_name, email, role, is_admin,
+                   student_number, year_level, section, program, institution_id, is_verified
+            FROM users
+            WHERE email = ?
+            LIMIT 1
+        ');
+        $stmt->execute([$accounts[$role]]);
+        $user = $stmt->fetch();
+        if (!$user) {
+            json_error('Preview account is unavailable. Run the Make install step again.', 503);
+        }
+        $userData = format_user_payload($user);
+        login_user($userData);
+        json_response(['user' => $userData]);
+        return true;
+    }
+
     // 1. Student Registration (Requires @wmsu.edu.ph + Unique Student ID + 6-Digit OTP)
     if ($method === 'POST' && $path === '/api/register') {
         $body = read_json();

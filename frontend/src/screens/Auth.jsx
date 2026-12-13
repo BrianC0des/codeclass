@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { Alert, Field, PasswordInput, Icon } from '../components.jsx';
 
@@ -14,6 +14,11 @@ export function SignIn({ onAuthed, switchToSignUp, switchToForgot, onNeedVerify,
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [previewEnabled, setPreviewEnabled] = useState(false);
+
+  useEffect(() => {
+    api.previewAuth().then((res) => setPreviewEnabled(!!res.enabled)).catch(() => {});
+  }, []);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -27,6 +32,19 @@ export function SignIn({ onAuthed, switchToSignUp, switchToForgot, onNeedVerify,
         onNeedVerify(res.email || email.trim(), res.dev_otp_hint || null);
         return;
       }
+      onAuthed(res.user || res);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const previewAs = async (role) => {
+    setError('');
+    setBusy(true);
+    try {
+      const res = await api.previewLogin(role);
       onAuthed(res.user || res);
     } catch (err) {
       setError(err.message);
@@ -85,6 +103,16 @@ export function SignIn({ onAuthed, switchToSignUp, switchToForgot, onNeedVerify,
             {busy ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
+        {previewEnabled && (
+          <div className="preview-signin">
+            <span>Make preview</span>
+            <div>
+              <button type="button" className="btn btn-secondary sm" disabled={busy} onClick={() => previewAs('student')}>Preview as student</button>
+              <button type="button" className="btn btn-secondary sm" disabled={busy} onClick={() => previewAs('professor')}>Preview as professor</button>
+              <button type="button" className="btn btn-secondary sm" disabled={busy} onClick={() => previewAs('admin')}>Preview as admin</button>
+            </div>
+          </div>
+        )}
         <div className="auth-switch">
           New student?{' '}
           <button type="button" onClick={switchToSignUp}>Create an account</button>
