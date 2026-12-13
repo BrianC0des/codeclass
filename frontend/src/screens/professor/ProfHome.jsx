@@ -41,37 +41,40 @@ function ProfHome({ go, term, archivedView = false }) {
           </div>
         </section>
       )}
-      {!archivedView && dash && rooms.length > 0 && (
-        <section className="dashboard-summary" aria-label="Teaching summary">
-          <Figures items={[
-            ['Students', dash.students],
-            ['Submissions', dash.submissions],
-            ['Average grade', dash.average_score != null ? Math.round(dash.average_score) : null],
-            ['Waiting for review', dash.pending_count],
-          ]} />
-          {dash.pending_count > 0 && <button className="btn btn-secondary" onClick={() => go('submissions')}>Review submissions</button>}
-        </section>
-      )}
       {loading ? <Loading /> : !error && (
-        <section className="dashboard-section">
-          {!archivedView && <div className="section-title"><div><h2>Your classes</h2><p>Classrooms you currently teach.</p></div></div>}
-          <ClassList
-            rooms={rooms}
-            onOpen={(r) => go('prof-room', { roomId: r.room_id })}
-            describe={(r) => [r.subject_code, r.section, `${r.student_count ?? 0} students`, `${r.challenge_count ?? 0} challenges`].filter(Boolean).join(' · ')}
-            renderSide={(r) => (
-              <>
-                {!archivedView && <CopyCode code={r.join_code} />}
-                <RowMenu items={[
-                  { label: archivedView ? 'Restore class' : 'Archive class', icon: 'archive', onClick: () => act(toggleArchive, r) },
-                  { label: 'Delete class', icon: 'trash', danger: true, onClick: () => act(deleteClass, r) },
-                ]} />
-              </>
-            )}
-            empty={archivedView ? <Empty title="No archived classes" />
-              : <Empty title="Create your first class">Students join with the code you get, then you can post challenges.</Empty>}
-          />
-        </section>
+        <div className={!archivedView && dash && rooms.length > 0 ? 'classes-overview' : undefined}>
+          <section className="dashboard-section">
+            {!archivedView && <div className="section-title"><div><h2>Your classes</h2><p>Classrooms you currently teach.</p></div></div>}
+            <ClassList
+              rooms={rooms}
+              onOpen={(r) => go('prof-room', { roomId: r.room_id })}
+              describe={(r) => [r.subject_code, r.section, `${r.student_count ?? 0} students`, `${r.challenge_count ?? 0} challenges`].filter(Boolean).join(' · ')}
+              renderSide={(r) => (
+                <>
+                  {!archivedView && <CopyCode code={r.join_code} />}
+                  <RowMenu items={[
+                    { label: archivedView ? 'Restore class' : 'Archive class', icon: 'archive', onClick: () => act(toggleArchive, r) },
+                    { label: 'Delete class', icon: 'trash', danger: true, onClick: () => act(deleteClass, r) },
+                  ]} />
+                </>
+              )}
+              empty={archivedView ? <Empty title="No archived classes" />
+                : <Empty title="Create your first class">Students join with the code you get, then you can post challenges.</Empty>}
+            />
+          </section>
+          {!archivedView && dash && rooms.length > 0 && (
+            <aside className="dashboard-summary" aria-label="Teaching summary">
+              <div className="section-title"><div><h2>At a glance</h2><p>Across your current classes.</p></div></div>
+              <Figures items={[
+                ['Students', dash.students],
+                ['Submissions', dash.submissions],
+                ['Average grade', dash.average_score != null ? Math.round(dash.average_score) : null],
+                ['Waiting for review', dash.pending_count],
+              ]} />
+              {dash.pending_count > 0 && <button className="btn btn-secondary full" onClick={() => go('submissions')}>Review submissions</button>}
+            </aside>
+          )}
+        </div>
       )}
       {creating && <RoomForm term={term} onClose={() => setCreating(false)} onSaved={(room) => { setCreating(false); go('prof-room', { roomId: room.room_id }); }} />}
     </>

@@ -30,12 +30,12 @@ export function Posts({ roomId, posts, canPost = false, onChanged }) {
   };
 
   return (
-    <div className="stack" style={{ maxWidth: 760 }}>
+    <div className="stack stream-stack">
       <Alert>{error}</Alert>
       {canPost && (
-        <form onSubmit={publish}>
-          <textarea rows={3} aria-label="New announcement" placeholder="Write an announcement for this class" value={body} onChange={(e) => setBody(e.target.value)} maxLength={5000} />
-          <div className="form-actions" style={{ marginTop: 8 }}><button className="btn btn-primary" disabled={busy || !body.trim()}>{busy ? 'Posting…' : 'Post'}</button></div>
+        <form className="announcement-composer" onSubmit={publish}>
+          <textarea rows={2} aria-label="New announcement" placeholder="Write an announcement for this class" value={body} onChange={(e) => setBody(e.target.value)} maxLength={5000} />
+          <div className="form-actions"><button className="btn btn-primary" disabled={busy || !body.trim()}>{busy ? 'Posting…' : 'Post'}</button></div>
         </form>
       )}
       <div className="panel">
