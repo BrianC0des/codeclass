@@ -89,9 +89,10 @@ function handle_challenge_routes(string $method, string $path): bool
         $testCases = test_cases_from($testCases);
 
         // Verify room ownership
-        $roomStmt = $pdo->prepare('SELECT room_id FROM rooms WHERE room_id = ? AND created_by = ? AND institution_id = ? LIMIT 1');
-        $roomStmt->execute([$roomId, $user['user_id'], (int)($user['institution_id'] ?? 0)]);
-        if (!$roomStmt->fetch() && empty($user['is_admin'])) {
+        $roomStmt = $pdo->prepare('SELECT created_by, institution_id FROM rooms WHERE room_id = ? LIMIT 1');
+        $roomStmt->execute([$roomId]);
+        $room = $roomStmt->fetch();
+        if (!$room || !is_room_manager($user, $room)) {
             json_error('Forbidden. You do not own this room.', 403);
         }
 
@@ -143,7 +144,8 @@ function handle_challenge_routes(string $method, string $path): bool
             return true;
         } catch (Throwable $e) {
             $pdo->rollBack();
-            json_error('Failed to create challenge: ' . $e->getMessage(), 500);
+            error_log((string)$e);
+            json_error('The challenge could not be created. Check the fields and try again.', 500);
         }
     }
 
@@ -166,7 +168,7 @@ function handle_challenge_routes(string $method, string $path): bool
             json_error('Challenge not found', 404);
         }
 
-        if (empty($user['is_admin']) && ((int)$challenge['created_by'] !== (int)$user['user_id'] || (int)$challenge['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
+        if (!is_room_manager($user, $challenge)) {
             json_error('Forbidden. You do not manage this challenge.', 403);
         }
 
@@ -195,6 +197,14 @@ function handle_challenge_routes(string $method, string $path): bool
                 json_error($rubricError);
             }
             $rubricsJson = json_encode($rubrics, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $shape = static fn (array $r) => array_map(static fn ($c) => [$c['id'], $c['max_points'], $c['is_auto']], $r);
+            if ($shape($rubrics) !== $shape(rubric_decode($challenge['rubrics_json']))) {
+                $done = $pdo->prepare('SELECT COUNT(*) FROM submissions WHERE challenge_id = ? AND status <> "in_progress"');
+                $done->execute([$challengeId]);
+                if ((int)$done->fetchColumn() > 0) {
+                    json_error('Students have already submitted, so the criteria and points are locked. You can still edit the wording.', 409);
+                }
+            }
         }
         $testCases = isset($body['test_cases']) ? test_cases_from($body['test_cases']) : null;
 
@@ -246,7 +256,8 @@ function handle_challenge_routes(string $method, string $path): bool
             return true;
         } catch (Throwable $e) {
             $pdo->rollBack();
-            json_error('Failed to update challenge: ' . $e->getMessage(), 500);
+            error_log((string)$e);
+            json_error('The challenge could not be updated. Check the fields and try again.', 500);
         }
     }
 
@@ -267,7 +278,7 @@ function handle_challenge_routes(string $method, string $path): bool
         if (!$challenge) {
             json_error('Challenge not found', 404);
         }
-        if (empty($user['is_admin']) && ((int)$challenge['created_by'] !== (int)$user['user_id'] || (int)$challenge['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
+        if (!is_room_manager($user, $challenge)) {
             json_error('Forbidden. You do not manage this challenge.', 403);
         }
 

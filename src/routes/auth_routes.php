@@ -5,6 +5,10 @@ require_once __DIR__ . '/../db.php';
 require_once __DIR__ . '/../response.php';
 require_once __DIR__ . '/../auth.php';
 require_once __DIR__ . '/../mailer.php';
+require_once __DIR__ . '/../throttle.php';
+
+const OTP_MAX_GUESSES = 5;
+const OTP_MAX_SENDS = 5;
 
 function format_user_payload(array $user): array
 {
@@ -13,6 +17,9 @@ function format_user_payload(array $user): array
 
 function issue_user_otp(PDO $pdo, int $userId, string $email, string $purpose, string $subject, string $label): array
 {
+    if (throttle_hit('otp-send:' . $userId, 600) > OTP_MAX_SENDS) {
+        json_error('Too many codes requested. Wait 10 minutes and try again.', 429);
+    }
     $otp = (string)random_int(100000, 999999);
     $otpHash = password_hash($otp, PASSWORD_DEFAULT);
 
@@ -32,6 +39,17 @@ function issue_user_otp(PDO $pdo, int $userId, string $email, string $purpose, s
         'smtp_sent'    => $sent,
         'dev_otp_hint' => (!$sent && $isOffline && $purpose === 'verify_email') ? $otp : null,
     ];
+}
+
+/** A wrong guess counts against that one code; after too many the code is destroyed. */
+function reject_wrong_code(PDO $pdo, int $userId, string $otpHash, string $message): never
+{
+    if (throttle_hit('otp-guess:' . $userId . ':' . $otpHash, 900) >= OTP_MAX_GUESSES) {
+        $pdo->prepare('UPDATE users SET otp_code = NULL, otp_purpose = NULL, otp_expires_at = NULL WHERE user_id = ?')
+            ->execute([$userId]);
+        json_error('Too many wrong codes. Request a new code.', 429);
+    }
+    json_error($message);
 }
 
 function handle_auth_routes(string $method, string $path): bool
@@ -172,7 +190,7 @@ function handle_auth_routes(string $method, string $path): bool
         }
 
         if (!password_verify($code, $user['otp_code'])) {
-            json_error('Invalid 6-digit verification code');
+            reject_wrong_code($pdo, (int)$user['user_id'], $user['otp_code'], 'Invalid 6-digit verification code');
         }
 
         $upd = $pdo->prepare('
@@ -195,7 +213,10 @@ function handle_auth_routes(string $method, string $path): bool
     if ($method === 'POST' && $path === '/api/resend-otp') {
         $body = read_json();
         $email = strtolower(trim($body['email'] ?? ''));
-        $purpose = ($body['purpose'] ?? 'verify_email') === 'reset_password' ? 'reset_password' : 'verify_email';
+        if (($body['purpose'] ?? 'verify_email') !== 'verify_email') {
+            json_error('Use Forgot password to request a new reset code.');
+        }
+        $purpose = 'verify_email';
 
         if ($email === '') {
             json_error('Email address is required');
@@ -214,12 +235,7 @@ function handle_auth_routes(string $method, string $path): bool
             json_error('This account is already verified. You can sign in directly.');
         }
 
-        $subject = $purpose === 'reset_password'
-            ? 'CodeRoom - 6-Digit Password Reset Code'
-            : 'CodeRoom - 6-Digit Email Verification Code';
-        $label = $purpose === 'reset_password' ? 'Password Reset' : 'Student Account Verification';
-
-        $otpResult = issue_user_otp($pdo, (int)$user['user_id'], $email, $purpose, $subject, $label);
+        $otpResult = issue_user_otp($pdo, (int)$user['user_id'], $email, $purpose, 'CodeRoom - 6-Digit Email Verification Code', 'Student Account Verification');
 
         json_response([
             'success'      => true,
@@ -255,7 +271,8 @@ function handle_auth_routes(string $method, string $path): bool
         $stmt = $pdo->prepare('
             SELECT user_id, first_name, middle_name, last_name, email, password_hash, role, is_admin,
                    student_number, year_level, section, program, institution_id, is_verified, failed_login_attempts,
-                   (locked_until IS NOT NULL AND locked_until > NOW()) AS is_locked
+                   (locked_until IS NOT NULL AND locked_until > NOW()) AS is_locked,
+                   (locked_until IS NOT NULL AND locked_until <= NOW()) AS lock_expired
             FROM users
             WHERE email = ?
             LIMIT 1
@@ -269,13 +286,13 @@ function handle_auth_routes(string $method, string $path): bool
 
         if (!$user || !password_verify($password, $user['password_hash'])) {
             if ($user) {
-                $attempts = (int)$user['failed_login_attempts'] + 1;
+                $attempts = (bool)$user['lock_expired'] ? 1 : (int)$user['failed_login_attempts'] + 1;
                 if ($attempts >= 5) {
                     $lockStmt = $pdo->prepare('UPDATE users SET failed_login_attempts = ?, locked_until = DATE_ADD(NOW(), INTERVAL 5 MINUTE) WHERE user_id = ?');
                     $lockStmt->execute([$attempts, (int)$user['user_id']]);
                     json_error('Too many failed attempts. Account locked for 5 minutes.', 429);
                 } else {
-                    $incStmt = $pdo->prepare('UPDATE users SET failed_login_attempts = ? WHERE user_id = ?');
+                    $incStmt = $pdo->prepare('UPDATE users SET failed_login_attempts = ?, locked_until = NULL WHERE user_id = ?');
                     $incStmt->execute([$attempts, (int)$user['user_id']]);
                 }
             }
@@ -323,6 +340,11 @@ function handle_auth_routes(string $method, string $path): bool
 
         if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
             json_error('Please enter a valid email address');
+        }
+
+        $cfg = require __DIR__ . '/../../config.php';
+        if (!empty($cfg['offline_mode']) || $cfg['smtp']['host'] === '') {
+            json_error('Password reset by email is not available on this server. Ask your administrator to set a new password for you.', 503);
         }
 
         $pdo = db();
@@ -393,7 +415,7 @@ function handle_auth_routes(string $method, string $path): bool
         }
 
         if (!password_verify($code, $user['otp_code'])) {
-            json_error('Incorrect 6-digit reset code');
+            reject_wrong_code($pdo, (int)$user['user_id'], $user['otp_code'], 'Incorrect 6-digit reset code');
         }
 
         $hash = password_hash($newPassword, PASSWORD_DEFAULT);
@@ -436,6 +458,9 @@ function handle_auth_routes(string $method, string $path): bool
         $newHash = password_hash($newPassword, PASSWORD_DEFAULT);
         $pdo->prepare('UPDATE users SET password_hash = ? WHERE user_id = ?')
             ->execute([$newHash, (int)$auth['user_id']]);
+        start_session();
+        session_regenerate_id(true);
+        $_SESSION['pw'] = password_fingerprint($newHash);
 
         json_response(['success' => true]);
         return true;

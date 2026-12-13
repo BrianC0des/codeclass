@@ -22,10 +22,16 @@ function compute_auto_term(): array
     return ['school_year' => $sy, 'semester' => $sem];
 }
 
-function get_academic_term_config(PDO $pdo): array
+function get_academic_term_config(PDO $pdo, ?int $institutionId = null): array
 {
     $stmt = $pdo->query('SELECT setting_key, setting_value FROM system_settings');
     $settings = $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
+    // A school's own "key:id" setting wins over the shared default.
+    foreach (['term_mode', 'school_year', 'semester'] as $key) {
+        if ($institutionId !== null && isset($settings["$key:$institutionId"])) {
+            $settings[$key] = $settings["$key:$institutionId"];
+        }
+    }
 
     $mode = $settings['term_mode'] ?? 'auto';
     $auto = compute_auto_term();
@@ -46,7 +52,8 @@ function get_academic_term_config(PDO $pdo): array
     }
 
     // Get all sections currently in use in rooms, or defaults
-    $secStmt = $pdo->query('SELECT DISTINCT section FROM rooms WHERE section IS NOT NULL AND section != ""');
+    $secStmt = $pdo->prepare('SELECT DISTINCT section FROM rooms WHERE institution_id = ? AND section IS NOT NULL AND section != ""');
+    $secStmt->execute([$institutionId ?? 0]);
     $usedSections = $secStmt->fetchAll(PDO::FETCH_COLUMN);
     $defaultSections = ['BSCS 1A', 'BSCS 1B', 'BSCS 2A', 'BSCS 2B', 'BSCS 3A', 'BSCS 3B', 'BSCS 4A', 'BSCS 4B'];
     $allSections = array_values(array_unique(array_merge($defaultSections, $usedSections)));
@@ -62,4 +69,17 @@ function get_academic_term_config(PDO $pdo): array
         'available_year_levels'  => ['1st Year', '2nd Year', '3rd Year', '4th Year'],
         'available_sections'     => $allSections,
     ];
+}
+
+function save_academic_term(PDO $pdo, int $institutionId, string $mode, string $schoolYear, string $semester): void
+{
+    $upsert = $pdo->prepare('
+        INSERT INTO system_settings (setting_key, setting_value) VALUES (?, ?)
+        ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
+    ');
+    foreach (['term_mode' => $mode, 'school_year' => $schoolYear, 'semester' => $semester] as $key => $value) {
+        if ($value !== '') {
+            $upsert->execute(["$key:$institutionId", mb_substr($value, 0, 20)]);
+        }
+    }
 }

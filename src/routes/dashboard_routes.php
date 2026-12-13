@@ -84,8 +84,8 @@ function handle_dashboard_routes(string $method, string $path): bool
     $isAdmin = !empty($user['is_admin']) ? 1 : 0;
 
     // Room count
-    $rStmt = $pdo->prepare('SELECT COUNT(*) FROM rooms WHERE (created_by = ? AND institution_id = ?) OR ? = 1');
-    $rStmt->execute([$profId, (int)($user['institution_id'] ?? 0), $isAdmin]);
+    $rStmt = $pdo->prepare('SELECT COUNT(*) FROM rooms WHERE institution_id = ? AND (created_by = ? OR ? = 1)');
+    $rStmt->execute([(int)($user['institution_id'] ?? 0), $profId, $isAdmin]);
     $rooms = (int)$rStmt->fetchColumn();
 
     // Unique students enrolled
@@ -93,9 +93,9 @@ function handle_dashboard_routes(string $method, string $path): bool
         SELECT COUNT(DISTINCT e.student_id)
         FROM enrollments e
         JOIN rooms r ON e.room_id = r.room_id
-        WHERE (r.created_by = ? AND r.institution_id = ?) OR ? = 1
+        WHERE r.institution_id = ? AND (r.created_by = ? OR ? = 1)
     ');
-    $stuStmt->execute([$profId, (int)($user['institution_id'] ?? 0), $isAdmin]);
+    $stuStmt->execute([(int)($user['institution_id'] ?? 0), $profId, $isAdmin]);
     $students = (int)$stuStmt->fetchColumn();
 
     // Submissions total
@@ -104,10 +104,10 @@ function handle_dashboard_routes(string $method, string $path): bool
         FROM submissions s
         JOIN challenges c ON s.challenge_id = c.challenge_id
         JOIN rooms r ON c.room_id = r.room_id
-        WHERE ((r.created_by = ? AND r.institution_id = ?) OR ? = 1)
+        WHERE r.institution_id = ? AND (r.created_by = ? OR ? = 1)
           AND s.status != "in_progress"
     ');
-    $subStmt->execute([$profId, (int)($user['institution_id'] ?? 0), $isAdmin]);
+    $subStmt->execute([(int)($user['institution_id'] ?? 0), $profId, $isAdmin]);
     $submissions = (int)$subStmt->fetchColumn();
 
     // Average score
@@ -116,10 +116,10 @@ function handle_dashboard_routes(string $method, string $path): bool
         FROM submissions s
         JOIN challenges c ON s.challenge_id = c.challenge_id
         JOIN rooms r ON c.room_id = r.room_id
-        WHERE ((r.created_by = ? AND r.institution_id = ?) OR ? = 1)
+        WHERE r.institution_id = ? AND (r.created_by = ? OR ? = 1)
           AND s.status = "reviewed"
     ');
-    $avgStmt->execute([$profId, (int)($user['institution_id'] ?? 0), $isAdmin]);
+    $avgStmt->execute([(int)($user['institution_id'] ?? 0), $profId, $isAdmin]);
     $avg = $avgStmt->fetchColumn();
     $averageScore = $avg !== null ? (float)$avg : null;
 
@@ -129,10 +129,10 @@ function handle_dashboard_routes(string $method, string $path): bool
         FROM submissions s
         JOIN challenges c ON s.challenge_id = c.challenge_id
         JOIN rooms r ON c.room_id = r.room_id
-        WHERE ((r.created_by = ? AND r.institution_id = ?) OR ? = 1)
+        WHERE r.institution_id = ? AND (r.created_by = ? OR ? = 1)
           AND s.status = "graded"
     ');
-    $pendCountStmt->execute([$profId, (int)($user['institution_id'] ?? 0), $isAdmin]);
+    $pendCountStmt->execute([(int)($user['institution_id'] ?? 0), $profId, $isAdmin]);
     $pendingCount = (int)$pendCountStmt->fetchColumn();
 
     // Pending reviews list
@@ -147,12 +147,12 @@ function handle_dashboard_routes(string $method, string $path): bool
         JOIN challenges c ON s.challenge_id = c.challenge_id
         JOIN rooms r ON c.room_id = r.room_id
         JOIN users u ON s.student_id = u.user_id
-        WHERE ((r.created_by = ? AND r.institution_id = ?) OR ? = 1)
+        WHERE r.institution_id = ? AND (r.created_by = ? OR ? = 1)
           AND s.status = "graded"
         ORDER BY s.submitted_at ASC
         LIMIT 10
     ');
-    $pendListStmt->execute([$profId, (int)($user['institution_id'] ?? 0), $isAdmin]);
+    $pendListStmt->execute([(int)($user['institution_id'] ?? 0), $profId, $isAdmin]);
     $pendingReviews = $pendListStmt->fetchAll();
 
     // High activity submissions
@@ -167,13 +167,13 @@ function handle_dashboard_routes(string $method, string $path): bool
         JOIN challenges c ON s.challenge_id = c.challenge_id
         JOIN rooms r ON c.room_id = r.room_id
         JOIN users u ON s.student_id = u.user_id
-        WHERE ((r.created_by = ? AND r.institution_id = ?) OR ? = 1)
+        WHERE r.institution_id = ? AND (r.created_by = ? OR ? = 1)
         GROUP BY s.submission_id, student_name, c.title
         HAVING event_total > 0
         ORDER BY event_total DESC
         LIMIT 10
     ');
-    $highActStmt->execute([$profId, (int)($user['institution_id'] ?? 0), $isAdmin]);
+    $highActStmt->execute([(int)($user['institution_id'] ?? 0), $profId, $isAdmin]);
     $highActivity = $highActStmt->fetchAll();
 
     json_response([

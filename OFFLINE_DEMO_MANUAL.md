@@ -85,6 +85,8 @@ Students open the LAN IP URL printed in the terminal (e.g. `http://<SERVER_LAN_I
 
 ---
 
+**Forgot a password during class?** Offline there is no email: an administrator sets a new one under Users. Students are not locked out for longer than 5 minutes after wrong guesses.
+
 ## 6. Shutdown
 
 - Press **`Ctrl+C`** in the terminal running `./coderoom start` (cleanly stops the web server, `dnsmasq`, and restores NetworkManager state).

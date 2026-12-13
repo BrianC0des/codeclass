@@ -33,13 +33,13 @@ function handle_submission_routes(string $method, string $path): bool
             if (!$check->fetch()) {
                 json_error('Forbidden', 403);
             }
-        } elseif ($user['role'] === 'professor' && empty($user['is_admin'])) {
-            $check = $pdo->prepare('SELECT s.submission_id FROM submissions s JOIN challenges c ON c.challenge_id = s.challenge_id JOIN rooms r ON r.room_id = c.room_id WHERE s.submission_id = ? AND r.created_by = ? AND r.institution_id = ? LIMIT 1');
-            $check->execute([$submissionId, $user['user_id'], (int)($user['institution_id'] ?? 0)]);
+        } elseif ($user['role'] === 'professor') {
+            $check = $pdo->prepare('SELECT s.submission_id FROM submissions s JOIN challenges c ON c.challenge_id = s.challenge_id JOIN rooms r ON r.room_id = c.room_id WHERE s.submission_id = ? AND r.institution_id = ? AND (r.created_by = ? OR ? = 1) LIMIT 1');
+            $check->execute([$submissionId, (int)($user['institution_id'] ?? 0), $user['user_id'], empty($user['is_admin']) ? 0 : 1]);
             if (!$check->fetch()) {
                 json_error('Forbidden', 403);
             }
-        } elseif ($user['role'] !== 'professor' && empty($user['is_admin'])) {
+        } else {
             json_error('Forbidden', 403);
         }
 
@@ -199,7 +199,7 @@ function handle_submission_routes(string $method, string $path): bool
             json_error('Submission not found', 404);
         }
 
-        if (empty($user['is_admin']) && ((int)$sub['created_by'] !== (int)$user['user_id'] || (int)$sub['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
+        if (!is_room_manager($user, $sub)) {
             json_error('Forbidden. You do not manage this room.', 403);
         }
 
@@ -245,7 +245,8 @@ function handle_submission_routes(string $method, string $path): bool
             return true;
         } catch (Throwable $e) {
             $pdo->rollBack();
-            json_error('Failed to save grade/review: ' . $e->getMessage(), 500);
+            error_log((string)$e);
+            json_error('The grade could not be saved. Try again.', 500);
         }
     }
 
@@ -293,7 +294,7 @@ function handle_submission_routes(string $method, string $path): bool
         // Access check
         $isStudentOwner = ($user['role'] === 'student' && (int)$sub['student_id'] === (int)$user['user_id']);
         $isProfessorOwner = ($user['role'] === 'professor' && (int)$sub['professor_id'] === (int)$user['user_id'] && (int)$sub['institution_id'] === (int)($user['institution_id'] ?? 0));
-        $isAdmin = !empty($user['is_admin']);
+        $isAdmin = !empty($user['is_admin']) && (int)$sub['institution_id'] === (int)($user['institution_id'] ?? 0);
 
         if (!$isStudentOwner && !$isProfessorOwner && !$isAdmin) {
             json_error('Forbidden', 403);
@@ -402,10 +403,10 @@ function handle_submission_routes(string $method, string $path): bool
             JOIN challenges c ON s.challenge_id = c.challenge_id
             JOIN rooms r ON c.room_id = r.room_id
             JOIN users u ON s.student_id = u.user_id
-            WHERE (r.created_by = ? OR ? = 1)
+            WHERE r.institution_id = ? AND (r.created_by = ? OR ? = 1)
               AND s.status != "in_progress"
         ';
-        $params = [$user['user_id'], empty($user['is_admin']) ? 0 : 1];
+        $params = [(int)($user['institution_id'] ?? 0), $user['user_id'], empty($user['is_admin']) ? 0 : 1];
 
         if ($roomId > 0) {
             $query .= ' AND r.room_id = ?';

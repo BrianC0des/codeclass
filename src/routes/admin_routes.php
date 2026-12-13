@@ -22,125 +22,6 @@ function handle_admin_routes(string $method, string $path): bool
         return true;
     }
 
-    // PHASE 8: GET /api/subscriptions (list all tenant subscriptions - admin only)
-    if ($method === 'GET' && ($path === '/api/subscriptions' || $path === '/api/admin/subscriptions')) {
-        require_admin();
-        $stmt = $pdo->query('
-            SELECT id, institution_id, institution_name, domain, plan_tier, billing_cycle, seats, amount,
-                   currency, payment_method, payment_provider, payment_reference, status, license_key,
-                   receipt_no, contact_name, contact_email, created_at
-            FROM subscriptions
-            ORDER BY id DESC
-        ');
-        $subscriptions = $stmt->fetchAll();
-        json_response(['subscriptions' => $subscriptions]);
-        return true;
-    }
-
-    // PHASE 8: POST /api/subscriptions/checkout (interactive checkout for card, e-wallet, and PO)
-    if ($method === 'POST' && ($path === '/api/subscriptions/checkout' || $path === '/api/admin/subscriptions/checkout')) {
-        $admin = require_admin();
-        $body = read_json();
-        $name = trim((string)($body['institution_name'] ?? ''));
-        $domain = strtolower(trim((string)($body['domain'] ?? '')));
-        $planTier = in_array($body['plan_tier'] ?? '', ['department', 'college', 'institutional'], true)
-            ? $body['plan_tier'] : 'college';
-        $billingCycle = ($body['billing_cycle'] ?? '') === 'monthly' ? 'monthly' : 'annual';
-        $seats = max(50, (int)($body['seats'] ?? ($planTier === 'institutional' ? 5000 : ($planTier === 'college' ? 1500 : 500))));
-        $amount = (float)($body['amount'] ?? ($billingCycle === 'annual' ? 47990.00 : 4999.00));
-        $currency = 'PHP';
-        $paymentMethod = in_array($body['payment_method'] ?? '', ['card', 'ewallet', 'invoice'], true)
-            ? $body['payment_method'] : 'card';
-        $paymentProvider = trim((string)($body['payment_provider'] ?? 'Visa'));
-        $paymentRef = trim((string)($body['payment_reference'] ?? '•••• 4242'));
-        $contactName = trim((string)($body['contact_name'] ?? 'Department Head'));
-        $contactEmail = strtolower(trim((string)($body['contact_email'] ?? '')));
-
-        if ($name === '' || $domain === '' || $contactEmail === '') {
-            json_error('Institution name, school domain (@school.edu.ph), and contact email are required.');
-        }
-
-        // 1. Upsert institution tenant
-        $instCheck = $pdo->prepare('SELECT id FROM institutions WHERE domain = ? LIMIT 1');
-        $instCheck->execute([$domain]);
-        $existing = $instCheck->fetch();
-
-        $parts = explode('.', $domain);
-        $shortName = strtoupper($parts[0] ?? 'INST');
-
-        if ($existing) {
-            $instId = (int)$existing['id'];
-            $pdo->prepare('
-                UPDATE institutions
-                SET name = ?, plan_tier = ?, max_students = ?, status = "active"
-                WHERE id = ?
-            ')->execute([$name, $planTier, $seats, $instId]);
-        } else {
-            $insInst = $pdo->prepare('
-                INSERT INTO institutions (name, short_name, domain, plan_tier, max_students, status)
-                VALUES (?, ?, ?, ?, ?, "active")
-            ');
-            $insInst->execute([$name, $shortName, $domain, $planTier, $seats]);
-            $instId = (int)$pdo->lastInsertId();
-        }
-
-        // 2. Generate verifiable offline LAN license key & tax invoice receipt
-        $keyPart1 = strtoupper(substr(md5($domain . microtime()), 0, 4));
-        $keyPart2 = strtoupper(substr(sha1($name . $contactEmail), 0, 4));
-        $keyPart3 = str_pad((string)random_int(1000, 9999), 4, '0', STR_PAD_LEFT);
-        $licenseKey = "CR-LIC-{$shortName}-{$keyPart1}-{$keyPart2}-{$keyPart3}";
-        $receiptNo = 'CR-INV-' . date('Y') . '-' . random_int(10000, 99999);
-
-        // 3. Record subscription payment
-        $insSub = $pdo->prepare('
-            INSERT INTO subscriptions
-            (institution_id, institution_name, domain, plan_tier, billing_cycle, seats, amount, currency,
-             payment_method, payment_provider, payment_reference, status, license_key, receipt_no, contact_name, contact_email)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "active", ?, ?, ?, ?)
-        ');
-        $insSub->execute([
-            $instId, $name, $domain, $planTier, $billingCycle, $seats, $amount, $currency,
-            $paymentMethod, $paymentProvider, $paymentRef, $licenseKey, $receiptNo, $contactName, $contactEmail
-        ]);
-        $subId = (int)$pdo->lastInsertId();
-
-        // 4. Audit log
-        try {
-            $pdo->prepare('
-                INSERT INTO admin_audit_logs (admin_id, action, details)
-                VALUES (?, "subscription_checkout", ?)
-            ')->execute([
-                (int)$admin['user_id'],
-                "Provisioned subscription for {$name} (@{$domain}) tier={$planTier} via {$paymentProvider} ({$paymentRef}). Receipt: {$receiptNo}"
-            ]);
-        } catch (Throwable) {}
-
-        json_response([
-            'success'      => true,
-            'subscription' => [
-                'id'                => $subId,
-                'institution_id'    => $instId,
-                'institution_name'  => $name,
-                'domain'            => $domain,
-                'plan_tier'         => $planTier,
-                'billing_cycle'     => $billingCycle,
-                'seats'             => $seats,
-                'amount'            => $amount,
-                'currency'          => $currency,
-                'payment_method'    => $paymentMethod,
-                'payment_provider'  => $paymentProvider,
-                'payment_reference' => $paymentRef,
-                'license_key'       => $licenseKey,
-                'receipt_no'        => $receiptNo,
-                'contact_name'      => $contactName,
-                'contact_email'     => $contactEmail,
-                'status'            => 'active',
-                'created_at'        => date('c'),
-            ]
-        ], 201);
-        return true;
-    }
-
     if (!str_starts_with($path, '/api/admin')) {
         return false;
     }
@@ -154,21 +35,9 @@ function handle_admin_routes(string $method, string $path): bool
         $schoolYear = trim($body['school_year'] ?? '');
         $semester = trim($body['semester'] ?? '');
 
-        $upsert = $pdo->prepare('
-            INSERT INTO system_settings (setting_key, setting_value)
-            VALUES (?, ?)
-            ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
-        ');
+        save_academic_term($pdo, (int)$admin['institution_id'], $mode, $schoolYear, $semester);
 
-        $upsert->execute(['term_mode', $mode]);
-        if ($schoolYear !== '') {
-            $upsert->execute(['school_year', $schoolYear]);
-        }
-        if ($semester !== '') {
-            $upsert->execute(['semester', $semester]);
-        }
-
-        json_response(get_academic_term_config($pdo));
+        json_response(get_academic_term_config($pdo, (int)$admin['institution_id']));
         return true;
     }
 
@@ -267,6 +136,16 @@ function handle_admin_routes(string $method, string $path): bool
         $planTier = $body['plan_tier'] ?? $inst['plan_tier'];
         $maxStudents = isset($body['max_students']) ? max(1, (int)$body['max_students']) : (int)$inst['max_students'];
         $status = $body['status'] ?? $inst['status'];
+        if ($name === '' || $shortName === '' || $domain === ''
+            || !in_array($planTier, ['department', 'college', 'institutional'], true)
+            || !in_array($status, ['active', 'trial', 'suspended'], true)) {
+            json_error('Name, short name, domain, plan and status must all be valid.');
+        }
+        $taken = $pdo->prepare('SELECT 1 FROM institutions WHERE domain = ? AND id <> ?');
+        $taken->execute([$domain, $instId]);
+        if ($taken->fetchColumn()) {
+            json_error('An institution with this domain already exists', 409);
+        }
 
         $upd = $pdo->prepare('
             UPDATE institutions
@@ -319,6 +198,9 @@ function handle_admin_routes(string $method, string $path): bool
         $password = (string)($body['password'] ?? '');
         $role = in_array($body['role'] ?? '', ['student', 'professor'], true) ? $body['role'] : 'professor';
         $isAdmin = !empty($body['is_admin']) ? 1 : 0;
+        if ($isAdmin && $role !== 'professor') {
+            json_error('Only professors can be administrators.');
+        }
         $studentNumber = trim($body['student_number'] ?? '') ?: null;
         $yearLevel = trim($body['year_level'] ?? '') ?: null;
         $section = trim($body['section'] ?? '') ?: null;
@@ -410,6 +292,13 @@ function handle_admin_routes(string $method, string $path): bool
         $validPrograms = ['BSCS', 'BSIT', 'ACT-AD', 'ACT-NT'];
         if (!in_array($program, $validPrograms, true)) {
             $program = 'BSCS';
+        }
+
+        if ($isAdmin && $role !== 'professor') {
+            json_error('Only professors can be administrators.');
+        }
+        if ($targetUserId === (int)$admin['user_id'] && !$isAdmin) {
+            json_error('You cannot remove your own administrator access.');
         }
 
         $upd = $pdo->prepare('
@@ -555,7 +444,8 @@ function handle_admin_routes(string $method, string $path): bool
             return true;
         } catch (Throwable $e) {
             $pdo->rollBack();
-            json_error('Failed to bulk import users: ' . $e->getMessage(), 500);
+            error_log((string)$e);
+            json_error('Nothing was imported. Check the file for duplicate Student IDs or invalid values.', 500);
         }
     }
 
@@ -611,8 +501,14 @@ function handle_admin_routes(string $method, string $path): bool
             json_error('User not found', 404);
         }
 
-        $del = $pdo->prepare('DELETE FROM users WHERE user_id = ?');
-        $del->execute([$targetUserId]);
+        try {
+            $pdo->prepare('DELETE FROM users WHERE user_id = ?')->execute([$targetUserId]);
+        } catch (PDOException $e) {
+            if ($e->getCode() !== '23000') {
+                throw $e;
+            }
+            json_error('This account has classes or submitted work, so it cannot be deleted. Those records are kept.', 409);
+        }
 
         json_response(['success' => true]);
         return true;

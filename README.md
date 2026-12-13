@@ -103,6 +103,8 @@ cd frontend && npm run test:e2e     # build, then browser tests at three screen 
 
 ---
 
+Also: `php tests/install_test.php` (fresh install and restarts) and `php tests/sandbox_test.php` (runner isolation).
+
 ## License
 
 MIT

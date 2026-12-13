@@ -8,7 +8,7 @@ declare(strict_types=1);
 const PORT = 8099;
 const PASSWORD = 'Testing-only-1';
 $root = dirname(__DIR__);
-require "$root/config.php"; // same time zone as the server
+$cfg = (require "$root/config.php")['db']; // same time zone as the server
 passthru(PHP_BINARY . ' ' . escapeshellarg("$root/scripts/setup_test_db.php"), $rc);
 if ($rc !== 0) {
     exit(1);
@@ -23,6 +23,8 @@ for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', PORT); $i++) {
     usleep(100000);
 }
 
+$codeLog = "$root/storage/logs/otp.log";
+$logSize = (int)@filesize($codeLog);
 $pass = $fail = 0;
 function ok(string $name, bool $cond, mixed $detail = null): void
 {
@@ -199,6 +201,104 @@ ok('password cannot change without the current one', $s === 400);
 $prof->call('PUT', "/rooms/{$room['room_id']}/archive", ['is_archived' => 1]);
 [$s] = (new Client('student2@wmsu.edu.ph'))->call('POST', '/rooms/join', ['join_code' => $room['join_code']]);
 ok('archived class cannot be joined', $s === 403);
+
+echo "New student registration to joined class\n";
+$db = new PDO("mysql:host={$cfg['host']};port={$cfg['port']};dbname=coderoom_test", $cfg['user'], $cfg['pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$db->exec("SET time_zone = '" . date('P') . "'"); // as the server does
+$setCode = static function (string $email, string $code, string $purpose) use ($db): void {
+    $db->prepare('UPDATE users SET otp_code = ?, otp_purpose = ?, otp_expires_at = DATE_ADD(NOW(), INTERVAL 10 MINUTE) WHERE email = ?')
+        ->execute([password_hash($code, PASSWORD_DEFAULT), $purpose, $email]);
+};
+[, $open] = $prof->call('POST', '/rooms', ['name' => 'Open class']);
+$code = $open['room']['join_code'];
+$fresh = new Client();
+[$s] = $fresh->call('POST', '/login', ['email' => 'reg@wmsu.edu.ph', 'password' => PASSWORD]);
+[$s2] = $fresh->call('POST', '/rooms/join', ['join_code' => $code]);
+ok('an unverified student has no session', $s2 === 401, [$s, $s2]);
+$setCode('reg@wmsu.edu.ph', '123456', 'verify_email');
+[$s] = $fresh->call('POST', '/verify-email', ['email' => 'reg@wmsu.edu.ph', 'code' => '123456']);
+[$s2] = $fresh->call('POST', '/rooms/join', ['join_code' => $code]);
+ok('after verification the new WMSU student joins', $s === 200 && $s2 === 200, [$s, $s2]);
+
+echo "One-time codes\n";
+$setCode('student2@wmsu.edu.ph', '654321', 'reset_password');
+$anon = new Client();
+[$s] = $anon->call('POST', '/resend-otp', ['email' => 'student2@wmsu.edu.ph', 'purpose' => 'reset_password']);
+ok('resend cannot mint a reset code without the Student ID check', $s === 400, $s);
+$codes = [];
+for ($i = 0; $i < 5; $i++) {
+    [$codes[]] = $anon->call('POST', '/reset-password', ['email' => 'student2@wmsu.edu.ph', 'code' => '000000', 'new_password' => 'Attacker-123']);
+}
+[$s] = $anon->call('POST', '/reset-password', ['email' => 'student2@wmsu.edu.ph', 'code' => '654321', 'new_password' => 'Attacker-123']);
+ok('five wrong guesses destroy the code', $codes === [400, 400, 400, 400, 429] && $s === 400, [$codes, $s]);
+$second = new Client('student2@wmsu.edu.ph');
+$setCode('student2@wmsu.edu.ph', '222333', 'reset_password');
+[$s] = $anon->call('POST', '/reset-password', ['email' => 'student2@wmsu.edu.ph', 'code' => '222333', 'new_password' => 'Brand-new-123']);
+[$s2] = $second->call('GET', '/me');
+ok('a password reset signs out existing sessions', $s === 200 && $s2 === 401, [$s, $s2]);
+clearstatcache();
+ok('issuing codes (registration above) writes nothing to the code log', (int)@filesize($codeLog) === $logSize);
+
+echo "Cross-site requests\n";
+$forge = static function (string $origin): int {
+    $ch = curl_init('http://127.0.0.1:' . PORT . '/api/logout');
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true, CURLOPT_POSTFIELDS => '', CURLOPT_HTTPHEADER => ["Origin: $origin"]]);
+    curl_exec($ch);
+    return curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+};
+ok('another LAN machine cannot post here', $forge('http://192.168.10.55') === 403);
+ok('the site itself and the dev server can', $forge('http://127.0.0.1:' . PORT) === 200 && $forge('http://localhost:5173') === 200);
+
+echo "Between schools\n";
+$db->exec("INSERT INTO institutions (name, short_name, domain) VALUES ('Ateneo', 'ADZU', 'adzu.edu.ph'), ('Poly', 'ZPPSU', 'zppsu.edu.ph')");
+$make = static fn (string $email, string $role, int $isAdmin) => $admin->call('POST', '/admin/users', ['first_name' => 'O', 'last_name' => 'Ther', 'email' => $email, 'password' => PASSWORD, 'role' => $role, 'is_admin' => $isAdmin]);
+foreach (['adzu', 'zppsu'] as $school) {
+    $make("stu@$school.edu.ph", 'student', 0);
+    [$s] = (new Client("stu@$school.edu.ph"))->call('POST', '/rooms/join', ['join_code' => $code]);
+    ok(strtoupper($school) . ' student cannot join a WMSU class', $s === 403, $s);
+}
+$make('boss@adzu.edu.ph', 'professor', 1);
+$make('teach@adzu.edu.ph', 'professor', 0);
+$rid = $open['room']['room_id'];
+foreach (['boss' => 'administrator', 'teach' => 'professor'] as $who => $label) {
+    $x = new Client("$who@adzu.edu.ph");
+    $got = [];
+    [$got[]] = $x->call('GET', "/rooms/{$room['room_id']}");
+    [$got[]] = $x->call('GET', "/rooms/{$room['room_id']}/live-monitor");
+    [$got[]] = $x->call('GET', "/challenges/$cid");
+    [$got[]] = $x->call('GET', "/submissions/$sid");
+    [$got[]] = $x->call('POST', "/submissions/$sid/review", ['rubric_scores' => []]);
+    [$got[]] = $x->call('PUT', "/challenges/$cid", ['title' => 'Taken']);
+    [$got[]] = $x->call('DELETE', "/rooms/{$room['room_id']}");
+    [, $list] = $x->call('GET', '/rooms');
+    [, $subs] = $x->call('GET', '/submissions');
+    [, $dash] = $x->call('GET', '/dashboard');
+    ok("another school's $label sees none of it on the dashboard", $dash['rooms'] === 0 && $dash['submissions'] === 0 && $dash['pending_reviews'] === [] && $dash['high_activity'] === [], $dash);
+    ok("another school's $label is refused everywhere", array_unique($got) === [403] && $list['rooms'] === [] && $subs['submissions'] === [], [$got, $list, $subs]);
+}
+(new Client('boss@adzu.edu.ph'))->call('POST', '/academic-term', ['term_mode' => 'manual', 'school_year' => '2031-2032', 'semester' => 'Summer']);
+[, $mine] = $prof->call('GET', '/academic-term');
+[, $theirs] = (new Client('teach@adzu.edu.ph'))->call('GET', '/academic-term');
+ok('each school sets its own academic term', $theirs['active_school_year'] === '2031-2032' && $mine['active_school_year'] !== '2031-2032', [$mine['active_school_year'], $theirs['active_school_year']]);
+
+echo "Integrity\n";
+$moved = $rubric;
+[$moved[0]['max_points'], $moved[1]['max_points']] = [50, 40];
+foreach ($moved as $i => &$m) {
+    $m['id'] = $ids[$i];
+}
+unset($m);
+[$s] = $prof->call('PUT', "/challenges/$cid", ['rubrics' => $moved]);
+ok('points are locked once work is submitted', $s === 409, $s);
+$worded = $moved;
+[$worded[0]['max_points'], $worded[1]['max_points']] = [60, 30];
+$worded[0]['criterion'] = 'Correct output';
+[$s] = $prof->call('PUT', "/challenges/$cid", ['rubrics' => $worded]);
+ok('rubric wording can still be edited', $s === 200, $s);
+[, $all] = $admin->call('GET', '/admin/users');
+$uid = array_column($all['users'], 'user_id', 'email')['student1@wmsu.edu.ph'];
+[$s, $b] = $admin->call('DELETE', "/admin/users/$uid");
+ok('deleting a student with work is refused cleanly', $s === 409, [$s, $b]);
 
 echo "\n$pass passed, $fail failed\n";
 exit($fail === 0 ? 0 : 1);

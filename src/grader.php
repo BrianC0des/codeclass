@@ -399,7 +399,9 @@ function grader_rrmdir(string $dir): void
 function grader_compile(array $cfg, string $workdir): array
 {
     $name = 'coderoom-c-' . bin2hex(random_bytes(6));
-    $cmd = array_merge(grader_docker_base($name, $workdir, true), [$cfg['image'], 'sh', '-c', $cfg['compile']]);
+    // Exit 125 (as for a Docker failure) if the mounted source is missing inside the container.
+    $script = 'test -r ' . escapeshellarg($cfg['file']) . ' || exit 125; ' . $cfg['compile'];
+    $cmd = array_merge(grader_docker_base($name, $workdir, true), [$cfg['image'], 'sh', '-c', $script]);
     [$exit, $out, $err, $timedOut] = grader_exec($cmd, '', GRADER_COMPILE_TIMEOUT, $name);
     if ($exit === 125) {
         error_log('grader: docker failed: ' . trim($err));

@@ -109,11 +109,20 @@ function register_user(array $userData, ?PDO $pdo = null): array
     ]);
 }
 
+/** Ties a session to the password it was opened with, so a password change signs other devices out. */
+function password_fingerprint(string $hash): string
+{
+    return hash('sha256', $hash);
+}
+
 function login_user(array $userData): void
 {
     start_session();
     session_regenerate_id(true);
     $_SESSION['user'] = $userData;
+    $stmt = db()->prepare('SELECT password_hash FROM users WHERE user_id = ?');
+    $stmt->execute([(int)$userData['user_id']]);
+    $_SESSION['pw'] = password_fingerprint((string)$stmt->fetchColumn());
 }
 
 function current_user(): ?array
@@ -130,14 +139,15 @@ function current_user(): ?array
             $pdo = db();
             $stmt = $pdo->prepare('
                 SELECT user_id, first_name, middle_name, last_name, email, role, is_admin,
-                       student_number, year_level, section, program, institution_id, is_verified
+                       student_number, year_level, section, program, institution_id, is_verified, password_hash
                 FROM users
                 WHERE user_id = ?
                 LIMIT 1
             ');
             $stmt->execute([(int)$_SESSION['user']['user_id']]);
             $row = $stmt->fetch();
-            if (!$row || (empty($row['is_verified']) && $row['role'] === 'student')) {
+            if (!$row || (empty($row['is_verified']) && $row['role'] === 'student')
+                || !hash_equals(password_fingerprint($row['password_hash']), (string)($_SESSION['pw'] ?? ''))) {
                 $_SESSION = [];
                 return null;
             }

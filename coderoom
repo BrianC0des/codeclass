@@ -109,7 +109,7 @@ ensure_docker_and_db() {
   fi
 
   local ready=false
-  for _ in $(seq 1 30); do
+  for _ in $(seq 1 90); do
     if php -r '
       require "src/db.php";
       try { db()->query("SELECT 1"); exit(0); } catch (Throwable) { exit(1); }
@@ -120,7 +120,7 @@ ensure_docker_and_db() {
     sleep 1
   done
   if [[ "$ready" != true ]]; then
-    echo "[FAIL] MySQL did not become ready in 30s. Check: docker compose logs db"
+    echo "[FAIL] MySQL did not become ready in 90s. Check: docker compose logs db"
     exit 1
   fi
 
@@ -131,6 +131,13 @@ ensure_docker_and_db() {
     echo $r ? "1" : "0";
   ')"
   if [[ "$has_users" == "0" ]]; then
+    # schema.sql drops and recreates the database, so only ever load it into an empty one.
+    local table_count
+    table_count="$(php -r 'require "src/db.php"; echo count(db()->query("SHOW TABLES")->fetchAll());')"
+    if [[ "$table_count" != "0" ]]; then
+      echo "[FAIL] The database has tables but no users table. Restore a backup from storage/backups/; nothing was changed."
+      exit 1
+    fi
     echo "[..] Importing db/schema.sql..."
     local db_pass
     db_pass="$(grep -E '^MYSQL_ROOT_PASSWORD=' .env | cut -d= -f2-)"
@@ -139,8 +146,9 @@ ensure_docker_and_db() {
   fi
 
   php scripts/migrate_phase10_institutions_posts.php
-  php scripts/seed_default_admin.php >/dev/null
+  # Demo accounts first; the fallback admin prints its one-time password only if no admin exists.
   php scripts/seed_demo_accounts.php >/dev/null
+  php scripts/seed_default_admin.php
 }
 
 setup_switch_network() {

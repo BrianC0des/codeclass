@@ -409,3 +409,13 @@ This section replaces anything above that disagrees with it (older UI descriptio
 - **Frontend:** hash URLs (`#/class/4/people`), styles in `styles/app.css` and `styles/workspace.css`, design rules in `DESIGN.md`.
 - **Admin import:** new accounts without a password get a random one, downloaded once as CSV. Re-importing keeps existing passwords.
 - **Offline switch:** fixes for `./coderoom start --switch` are on branch `offline-switch-fixes`, not yet merged and not yet tried on a real switch.
+
+## 23. Follow-up audit (2026-12-13, branch `staging`)
+
+Full results: `docs/FINAL_VERIFICATION.md`.
+
+- **Admins** manage rooms, challenges and grades only inside their own school. `/api/admin/*` (users, schools) stays platform-wide.
+- **Academic term** is stored per school (`term_mode:<id>` and so on in `system_settings`).
+- **Demo accounts** are created only when missing. `php scripts/seed_demo_accounts.php --reset` resets them.
+- **One-time codes:** 5 guesses, never logged. Offline, an admin resets passwords.
+- **Rubrics:** criteria and points lock after the first submission.

@@ -16,10 +16,12 @@ function section_matches(?string $target, ?string $section): bool
 
 function is_room_manager(array $user, array $room): bool
 {
+    // Never across schools. Inside their own school, administrators can manage any room.
+    if ((int)$room['institution_id'] !== (int)$user['institution_id']) {
+        return false;
+    }
     return !empty($user['is_admin'])
-        || ($user['role'] === 'professor'
-            && (int)$room['created_by'] === (int)$user['user_id']
-            && (int)$room['institution_id'] === (int)$user['institution_id']);
+        || ($user['role'] === 'professor' && (int)$room['created_by'] === (int)$user['user_id']);
 }
 
 /**

@@ -2,25 +2,16 @@
 declare(strict_types=1);
 
 /**
- * Sends a 6-digit OTP email via SMTP (if configured in .env) and logs to storage/logs/otp.log
- * so local/offline LAN lab testing always has a reliable fallback.
+ * Sends a 6-digit OTP email via SMTP (if configured in .env).
  *
- * Returns true if delivered via live SMTP, false if logged locally.
+ * Returns true if delivered via live SMTP, false otherwise.
  */
 function send_otp_email(string $toEmail, string $subject, string $otpCode, string $purposeLabel): bool
 {
     $cfg = require __DIR__ . '/../config.php';
     $smtp = $cfg['smtp'] ?? [];
 
-    // Always record in local OTP log for offline LAN / dev inspection
-    $logDir = __DIR__ . '/../storage/logs';
-    if (!is_dir($logDir)) {
-        @mkdir($logDir, 0700, true);
-    }
-    $timestamp = date('Y-m-d H:i:s');
-    $logLine = sprintf("[%s] TO=%s PURPOSE=\"%s\" OTP=%s\n", $timestamp, $toEmail, $purposeLabel, $otpCode);
-    @file_put_contents($logDir . '/otp.log', $logLine, FILE_APPEND | LOCK_EX);
-
+    // One-time codes are secrets: they are never written to a log.
     if (!empty($cfg['offline_mode'])) {
         return false;
     }

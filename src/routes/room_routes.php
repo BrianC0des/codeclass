@@ -58,7 +58,8 @@ function handle_room_routes(string $method, string $path): bool
 
     // GET /api/academic-term
     if ($method === 'GET' && $path === '/api/academic-term') {
-        json_response(get_academic_term_config($pdo));
+        $viewer = current_user();
+        json_response(get_academic_term_config($pdo, $viewer ? (int)$viewer['institution_id'] : null));
         return true;
     }
 
@@ -73,21 +74,9 @@ function handle_room_routes(string $method, string $path): bool
         $schoolYear = trim($body['school_year'] ?? '');
         $semester   = trim($body['semester'] ?? '');
 
-        $upsert = $pdo->prepare('
-            INSERT INTO system_settings (setting_key, setting_value)
-            VALUES (?, ?)
-            ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
-        ');
+        save_academic_term($pdo, (int)$user['institution_id'], $mode, $schoolYear, $semester);
 
-        $upsert->execute(['term_mode', $mode]);
-        if ($schoolYear !== '') {
-            $upsert->execute(['school_year', $schoolYear]);
-        }
-        if ($semester !== '') {
-            $upsert->execute(['semester', $semester]);
-        }
-
-        json_response(get_academic_term_config($pdo));
+        json_response(get_academic_term_config($pdo, (int)$user['institution_id']));
         return true;
     }
 
@@ -155,9 +144,9 @@ function handle_room_routes(string $method, string $path): bool
                 (SELECT COUNT(*) FROM enrollments e WHERE e.room_id = r.room_id) AS student_count,
                 (SELECT COUNT(*) FROM challenges c WHERE c.room_id = r.room_id) AS challenge_count
             FROM rooms r
-            WHERE ((r.created_by = ? AND r.institution_id = ?) OR ? = 1)
+            WHERE r.institution_id = ? AND (r.created_by = ? OR ? = 1)
         ';
-        $params = [$user['user_id'], (int)($user['institution_id'] ?? 0), empty($user['is_admin']) ? 0 : 1];
+        $params = [(int)($user['institution_id'] ?? 0), $user['user_id'], empty($user['is_admin']) ? 0 : 1];
 
         if ($sy !== '')   { $sql .= ' AND r.school_year = ?';   $params[] = $sy; }
         if ($sem !== '')  { $sql .= ' AND r.semester = ?';      $params[] = $sem; }
@@ -183,7 +172,7 @@ function handle_room_routes(string $method, string $path): bool
             json_error('Room name is required');
         }
 
-        $termConfig  = get_academic_term_config($pdo);
+        $termConfig  = get_academic_term_config($pdo, (int)$user['institution_id']);
         $schoolYear  = trim($body['school_year'] ?? '') ?: $termConfig['active_school_year'];
         $semester    = trim($body['semester'] ?? '') ?: $termConfig['active_semester'];
         $yearLevel   = trim($body['year_level'] ?? '') ?: 'All Years';
@@ -233,7 +222,7 @@ function handle_room_routes(string $method, string $path): bool
             json_error('Room not found', 404);
         }
 
-        if (empty($user['is_admin']) && ((int)$room['created_by'] !== (int)$user['user_id'] || (int)$room['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
+        if (!is_room_manager($user, $room)) {
             json_error('Forbidden. You do not manage this room.', 403);
         }
 
@@ -284,7 +273,7 @@ function handle_room_routes(string $method, string $path): bool
             json_error('Room not found', 404);
         }
 
-        if (empty($user['is_admin']) && ((int)$room['created_by'] !== (int)$user['user_id'] || (int)$room['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
+        if (!is_room_manager($user, $room)) {
             json_error('Forbidden. You do not manage this room.', 403);
         }
 
@@ -357,7 +346,8 @@ function handle_room_routes(string $method, string $path): bool
             return true;
         } catch (Throwable $e) {
             $pdo->rollBack();
-            json_error('Nothing was imported. ' . $e->getMessage(), $e instanceof InvalidArgumentException ? 400 : 500);
+            error_log((string)$e);
+            json_error('Nothing was imported. ' . ($e instanceof InvalidArgumentException ? $e->getMessage() : 'Check the file and try again.'), $e instanceof InvalidArgumentException ? 400 : 500);
         }
     }
 
@@ -431,7 +421,7 @@ function handle_room_routes(string $method, string $path): bool
             json_error('Room not found', 404);
         }
 
-        if ((int)($room['institution_id'] ?? 0) !== (int)($user['institution_id'] ?? 0) && empty($user['is_admin'])) {
+        if ((int)($room['institution_id'] ?? 0) !== (int)($user['institution_id'] ?? 0)) {
             json_error('Forbidden. This room belongs to another institution.', 403);
         }
 
@@ -490,7 +480,7 @@ function handle_room_routes(string $method, string $path): bool
         }
 
         // Professor view
-        if (empty($user['is_admin']) && ((int)$room['created_by'] !== (int)$user['user_id'] || (int)$room['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
+        if (!is_room_manager($user, $room)) {
             json_error('Forbidden. You do not manage this room.', 403);
         }
 
@@ -584,7 +574,7 @@ function handle_room_routes(string $method, string $path): bool
         if (!$room) {
             json_error('Room not found', 404);
         }
-        if (empty($user['is_admin']) && ((int)$room['created_by'] !== (int)$user['user_id'] || (int)$room['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
+        if (!is_room_manager($user, $room)) {
             json_error('Forbidden. You do not manage this room.', 403);
         }
 
@@ -625,7 +615,7 @@ function handle_room_routes(string $method, string $path): bool
         if (!$room) {
             json_error('Room not found', 404);
         }
-        if (empty($user['is_admin']) && ((int)$room['created_by'] !== (int)$user['user_id'] || (int)$room['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
+        if (!is_room_manager($user, $room)) {
             json_error('Forbidden. You do not manage this room.', 403);
         }
 
@@ -668,7 +658,7 @@ function handle_room_routes(string $method, string $path): bool
         if (!$room) {
             json_error('Room not found', 404);
         }
-        if (empty($user['is_admin']) && ((int)$room['created_by'] !== (int)$user['user_id'] || (int)$room['institution_id'] !== (int)($user['institution_id'] ?? 0))) {
+        if (!is_room_manager($user, $room)) {
             json_error('Forbidden. You do not manage this room.', 403);
         }
 

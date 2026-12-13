@@ -6,7 +6,10 @@ require_once __DIR__ . '/../src/institutions.php';
 
 umask(0077);
 
-$root = dirname(__DIR__);
+// Creates any missing demo account. Existing accounts are never changed unless you pass --reset.
+$reset = in_array('--reset', array_slice($argv, 1), true);
+
+$root = getenv('CODEROOM_CREDENTIAL_DIR') ?: dirname(__DIR__);
 $credentialPath = $root . '/.demo-credentials.json';
 $handoutPath = $root . '/DEMO-ACCOUNTS.md';
 
@@ -60,45 +63,40 @@ if ($institution === null) {
     throw new RuntimeException('No institution is registered for wmsu.edu.ph.');
 }
 
+$insert = 'INSERT INTO users
+        (institution_id, first_name, last_name, email, password_hash, role, is_admin, is_verified)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1)';
+if ($reset) {
+    $insert .= ' ON DUPLICATE KEY UPDATE
+        institution_id = VALUES(institution_id), first_name = VALUES(first_name), last_name = VALUES(last_name),
+        password_hash = VALUES(password_hash), role = VALUES(role), is_admin = VALUES(is_admin),
+        is_verified = 1, failed_login_attempts = 0, locked_until = NULL,
+        otp_code = NULL, otp_purpose = NULL, otp_expires_at = NULL';
+}
+
+$find = $pdo->prepare('SELECT password_hash FROM users WHERE email = ?');
+$stmt = $pdo->prepare($insert);
+$usable = [];
+$created = 0;
 $pdo->beginTransaction();
 try {
-    $stmt = $pdo->prepare(
-        'INSERT INTO users
-            (institution_id, first_name, last_name, email, password_hash, role, is_admin, is_verified,
-             failed_login_attempts, locked_until, otp_code, otp_purpose, otp_expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, NULL, NULL, NULL, NULL)
-         ON DUPLICATE KEY UPDATE
-            institution_id = VALUES(institution_id), first_name = VALUES(first_name), last_name = VALUES(last_name),
-            password_hash = VALUES(password_hash), role = VALUES(role), is_admin = VALUES(is_admin),
-            is_verified = 1, failed_login_attempts = 0, locked_until = NULL,
-            otp_code = NULL, otp_purpose = NULL, otp_expires_at = NULL'
-    );
-
     foreach ($accounts as $key => $account) {
-        $stmt->execute([
-            $institution,
-            $account['first_name'],
-            $account['last_name'],
-            $account['email'],
-            password_hash($credentials[$key]['password'], PASSWORD_DEFAULT),
-            $account['role'],
-            $account['is_admin'],
-        ]);
-
-        $verify = $pdo->prepare(
-            'SELECT password_hash, role, is_admin, is_verified, failed_login_attempts, locked_until
-             FROM users WHERE email = ?'
-        );
-        $verify->execute([$account['email']]);
-        $saved = $verify->fetch();
-        if (!$saved
-            || !password_verify($credentials[$key]['password'], $saved['password_hash'])
-            || $saved['role'] !== $account['role']
-            || (int) $saved['is_admin'] !== $account['is_admin']
-            || (int) $saved['is_verified'] !== 1
-            || (int) $saved['failed_login_attempts'] !== 0
-            || $saved['locked_until'] !== null) {
-            throw new RuntimeException('Demo account verification failed for role: ' . $key);
+        $find->execute([$account['email']]);
+        $hash = $find->fetchColumn();
+        if ($hash === false || $reset) {
+            $stmt->execute([
+                $institution,
+                $account['first_name'],
+                $account['last_name'],
+                $account['email'],
+                password_hash($credentials[$key]['password'], PASSWORD_DEFAULT),
+                $account['role'],
+                $account['is_admin'],
+            ]);
+            $created += $hash === false ? 1 : 0;
+            $usable[$key] = true;
+        } else {
+            $usable[$key] = password_verify($credentials[$key]['password'], $hash);
         }
     }
     $pdo->commit();
@@ -120,12 +118,13 @@ $markdown = "# CodeRoom Demo Accounts\n\n";
 $markdown .= "> Private credentials for the database initialized by `./coderoom start`. Keep this file private.\n\n";
 $markdown .= "| Role | Email | Password |\n|---|---|---|\n";
 foreach ($labels as $key => $label) {
-    $markdown .= '| ' . $label . ' | `' . $credentials[$key]['email'] . '` | `' . $credentials[$key]['password'] . "` |\n";
+    $shown = $usable[$key] ? '`' . $credentials[$key]['password'] . '`' : '_changed since it was created; not reset_';
+    $markdown .= '| ' . $label . ' | `' . $credentials[$key]['email'] . '` | ' . $shown . " |\n";
 }
-$markdown .= "\n> These passwords remain stable across server restarts. The startup routine also clears demo-account login lockouts.\n";
+$markdown .= "\n> These passwords remain stable across server restarts. Restarting never changes an existing account. To reset these five on purpose: `php scripts/seed_demo_accounts.php --reset`.\n";
 if (file_put_contents($handoutPath, $markdown, LOCK_EX) === false) {
     throw new RuntimeException('Unable to write demo account handout.');
 }
 chmod($handoutPath, 0600);
 
-echo "Demo accounts ready (1 admin, 1 professor, 3 students).\n";
+echo "Demo accounts ready ($created created" . ($reset ? ", all five reset" : "") . ").\n";

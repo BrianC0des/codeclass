@@ -41,4 +41,7 @@ foreach ([
 ] as [$inst, $first, $last, $email, $role, $admin, $number, $section]) {
     $ins->execute([$inst, $first, $last, $email, $hash, $role, $admin, $number, 'BSCS', $role === 'student' ? '2nd Year' : null, $section]);
 }
+require_once __DIR__ . '/../src/throttle.php';
+// A rebuilt test database starts with fresh rate limits.
+array_map('unlink', glob(throttle_dir(TEST_DB) . '/*') ?: []);
 echo "Test database ready.\n";

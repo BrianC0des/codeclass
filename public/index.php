@@ -9,21 +9,28 @@ set_exception_handler(function (Throwable $e) {
     http_response_code(500);
     header('Content-Type: application/json; charset=utf-8');
     error_log((string)$e);
-    $cfg = is_file(__DIR__ . '/../config.php') ? require __DIR__ . '/../config.php' : [];
-    $isDev = !empty($cfg['offline_mode']);
-    $msg = $isDev ? ('Internal server error: ' . $e->getMessage()) : 'An internal server error occurred.';
-    echo json_encode(['error' => $msg]);
+    echo json_encode(['error' => 'An internal server error occurred.']);
     exit;
 });
 
-// CORS support for local dev (Vite on localhost:5173) and private LAN origins only
+// The site and its API share one origin. The only other origin allowed is the Vite dev server,
+// which proxies from this machine on port 5173.
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-if ($origin !== '' && preg_match('#^https?://(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$#i', $origin)) {
-    header("Access-Control-Allow-Origin: $origin");
-    header('Access-Control-Allow-Credentials: true');
-    header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
-    header('Access-Control-Allow-Headers: Content-Type, Accept, Authorization');
+if ($origin !== '') {
+    $parts = parse_url($origin);
+    $originHost = strtolower(($parts['host'] ?? '') . (isset($parts['port']) ? ':' . $parts['port'] : ''));
+    $sameOrigin = $originHost !== '' && $originHost === strtolower($_SERVER['HTTP_HOST'] ?? '');
+    $devProxy = ($parts['port'] ?? 0) === 5173 && in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true);
+    if (!$sameOrigin && !$devProxy && !in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true)) {
+        http_response_code(403);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['error' => 'Cross-site request refused.']);
+        exit;
+    }
 }
+header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: DENY');
+header('Referrer-Policy: same-origin');
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 if ($method === 'HEAD') {
@@ -51,7 +58,8 @@ if (str_starts_with($path, '/api/')) {
             db()->query('SELECT 1');
             $dbOk = true;
         } catch (Throwable $e) {
-            $dbErr = $e->getMessage();
+            error_log((string)$e);
+            $dbErr = 'Database is not reachable.';
         }
         $distReady = is_file(__DIR__ . '/dist/index.html');
         $grader = grader_check_environment();

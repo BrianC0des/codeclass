@@ -83,8 +83,6 @@ export const api = {
   getInstitutions: () => get('/institutions'),
   createInstitution: (payload) => post('/admin/institutions', payload),
   updateInstitution: (id, payload) => put(`/admin/institutions/${id}`, payload),
-  getSubscriptions: () => get('/subscriptions'),
-  checkoutSubscription: (payload) => post('/subscriptions/checkout', payload),
 
   // Rooms
   rooms: (params = {}) => {

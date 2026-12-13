@@ -53,3 +53,7 @@ A student could not join a professor's class even with the same email domain. So
 - The school year and semester are shared by all schools.
 - `scripts/seed_sample_data.php` still uses `password123`. Do not run it on a real server.
 - `/api/subscriptions/checkout` still exists on the server but nothing uses it.
+
+## Follow-up audit, same day
+
+A later pass found and fixed more: a fresh-install crash, demo passwords resetting on every start, unlimited guessing of reset codes, and administrator access across schools. The `/api/subscriptions` endpoints listed above under "Still open" are now removed, and the school term is now per school. Details and current test counts: `docs/FINAL_VERIFICATION.md`.
