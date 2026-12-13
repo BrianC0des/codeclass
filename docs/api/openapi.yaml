@@ -1,0 +1,745 @@
+openapi: 3.1.0
+info:
+  title: CodeRoom API
+  version: "13.0.0"
+  description: >
+    Contract for the local-only CodeRoom PHP API after the academic-model v13 migration.
+    Authentication uses the PHP session cookie and local passwords; students sign in with
+    Student ID or school email. Professors provision student accounts through classroom CSV
+    rosters. Admins manage professor/admin accounts, global account status and password recovery,
+    and academic structure, but cannot access classroom content, submissions, or grades.
+servers:
+  - url: /api
+security:
+  - sessionCookie: []
+tags:
+  - name: Auth
+  - name: Academic structure
+  - name: Admin
+  - name: Rooms
+  - name: Challenges
+  - name: Submissions
+  - name: Dashboard
+paths:
+  /health:
+    get:
+      security: []
+      tags: [Auth]
+      summary: Health check
+      responses:
+        "200": { description: Server is healthy }
+  /register:
+    post:
+      deprecated: true
+      security: []
+      tags: [Auth]
+      summary: Disabled — student accounts are created by professors through classroom rosters
+      responses:
+        "403": { description: Public self-registration is disabled for the local-only deployment }
+  /resend-otp:
+    post:
+      deprecated: true
+      security: []
+      tags: [Auth]
+      summary: Legacy verification resend (no longer supported)
+      responses:
+        "400": { description: Email verification is no longer required; offline password recovery is handled by an administrator }
+  /login:
+    post:
+      security: []
+      tags: [Auth]
+      summary: Sign in with Student ID or school email and a local password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifier, password]
+              properties:
+                identifier: { type: string, description: Student ID or school email }
+                password: { type: string }
+      responses:
+        "200": { description: Authenticated user payload; must_change_password requires password change before other access }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /logout:
+    post:
+      tags: [Auth]
+      summary: End the current session
+      responses:
+        "200": { description: Session ended }
+  /me:
+    get:
+      tags: [Auth]
+      summary: Current session user
+      responses:
+        "200": { description: User session including role, must_change_password and current section }
+  /forgot-password:
+    post:
+      security: []
+      tags: [Auth]
+      deprecated: true
+      summary: Disabled — local password recovery is administrator-managed
+      responses:
+        "503": { description: Email password recovery is unavailable on the local server; contact the administrator }
+  /reset-password:
+    post:
+      security: []
+      tags: [Auth]
+      deprecated: true
+      summary: Disabled — local password recovery is administrator-managed
+      responses:
+        "503": { description: Email OTP password reset is unavailable on the local server }
+  /change-password:
+    post:
+      tags: [Auth]
+      summary: Change current password (also clears forced temporary-password change)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, minLength: 8 }
+      responses:
+        "200": { description: Password changed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /settings:
+    put:
+      tags: [Auth]
+      summary: Update profile settings
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "200": { description: Settings updated }
+  /academic-structure:
+    get:
+      security: []
+      tags: [Academic structure]
+      summary: Active programs, active sections and current term for registration and classroom forms
+      responses:
+        "200":
+          description: Academic structure
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  programs: { type: array, items: { $ref: "#/components/schemas/Program" } }
+                  sections: { type: array, items: { $ref: "#/components/schemas/Section" } }
+                  current_term: { oneOf: [{ $ref: "#/components/schemas/Term" }, { type: "null" }] }
+  /terms:
+    get:
+      tags: [Academic structure]
+      summary: List academic terms for signed-in users
+      responses:
+        "200": { description: Terms and current_term }
+  /dashboard:
+    get:
+      tags: [Dashboard]
+      summary: Role-specific dashboard data (professor or student)
+      responses:
+        "200": { description: Dashboard payload }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/overview:
+    get:
+      tags: [Admin]
+      summary: Account/classroom counts and admin audit log; no classroom content
+      responses:
+        "200": { description: Overview counts and logs }
+  /admin/programs:
+    get:
+      tags: [Admin]
+      summary: List programs
+      responses:
+        "200": { description: Program list }
+    post:
+      tags: [Admin]
+      summary: Create program
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name]
+              properties:
+                code: { type: string, pattern: "^[A-Z0-9-]{2,20}$" }
+                name: { type: string, maxLength: 160 }
+      responses:
+        "201": { description: Created program }
+        "409": { description: Program code already exists }
+  /admin/programs/{programId}:
+    put:
+      tags: [Admin]
+      summary: Update program name or active state
+      parameters: [{ $ref: "#/components/parameters/ProgramId" }]
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "200": { description: Updated program }
+  /admin/sections:
+    get:
+      tags: [Admin]
+      summary: List sections, optionally filtered by program_id
+      parameters:
+        - in: query
+          name: program_id
+          schema: { type: integer }
+      responses:
+        "200": { description: Section list }
+    post:
+      tags: [Admin]
+      summary: Create section
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [program_id, year_level, name]
+              properties:
+                program_id: { type: integer }
+                year_level: { type: integer, minimum: 1, maximum: 5 }
+                name: { type: string, maxLength: 20 }
+      responses:
+        "201": { description: Created section }
+  /admin/sections/{sectionId}:
+    delete:
+      tags: [Admin]
+      summary: Delete unused section (history references are protected)
+      parameters: [{ $ref: "#/components/parameters/SectionId" }]
+      responses:
+        "200": { description: Section deleted }
+        "409": { description: Section is referenced by academic or classroom history }
+  /admin/terms:
+    get:
+      tags: [Admin]
+      summary: List all terms and current term
+      responses:
+        "200": { description: Terms }
+    post:
+      tags: [Admin]
+      summary: Create academic term
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [school_year, semester]
+              properties:
+                school_year: { type: string, pattern: "^\\d{4}-\\d{4}$" }
+                semester: { type: string, enum: ["1st Semester", "2nd Semester", Summer] }
+                make_current: { type: boolean }
+      responses:
+        "201": { description: Created term list and current term }
+  /admin/terms/{termId}/current:
+    post:
+      tags: [Admin]
+      summary: Set current open academic term
+      parameters: [{ $ref: "#/components/parameters/TermId" }]
+      responses:
+        "200": { description: Current term changed }
+        "409": { description: Closed term cannot become current }
+  /admin/terms/{termId}/close:
+    post:
+      tags: [Admin]
+      summary: Close term and freeze its academic records
+      parameters: [{ $ref: "#/components/parameters/TermId" }]
+      responses:
+        "200": { description: Term closed }
+  /admin/users:
+    get:
+      tags: [Admin]
+      summary: List accounts
+      responses:
+        "200": { description: Users with role, account status and current academic section }
+    post:
+      tags: [Admin]
+      summary: Create an administrator or professor with a generated temporary password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [first_name, last_name, email, role]
+              properties:
+                first_name: { type: string }
+                middle_name: { type: [string, "null"] }
+                last_name: { type: string }
+                email: { type: string, format: email }
+                role: { type: string, enum: [admin, professor] }
+      responses:
+        "201": { description: Created administrator/professor and one-time temporary_password }
+        "403": { description: Student accounts must be created by professors through classroom rosters }
+  /admin/users/import:
+    post:
+      tags: [Admin]
+      summary: Batch-create administrator and professor accounts; student rows are rejected
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "201": { description: created, existing and skipped row results; new accounts in this batch share one random temporary password }
+  /admin/users/{userId}:
+    put:
+      tags: [Admin]
+      summary: Update administrator or professor account details; student profile edits are professor-managed
+      parameters: [{ $ref: "#/components/parameters/UserId" }]
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "200": { description: Updated user }
+        "403": { description: Student profiles and role changes are not managed by administrators }
+        "409": { description: Account role change blocked by historical dependencies }
+    delete:
+      tags: [Admin]
+      summary: Delete administrator or professor account only when historical dependencies allow it
+      parameters: [{ $ref: "#/components/parameters/UserId" }]
+      responses:
+        "200": { description: Account deleted }
+        "403": { description: Student accounts cannot be deleted by administrators }
+        "409": { description: Account has class, submission or closed-term history; deactivate instead }
+  /admin/users/{userId}/records:
+    get:
+      tags: [Admin]
+      summary: Get student's academic section history by term
+      parameters: [{ $ref: "#/components/parameters/UserId" }]
+      responses:
+        "200": { description: Student academic records }
+  /admin/users/{userId}/status:
+    post:
+      tags: [Admin]
+      summary: Activate or deactivate account
+      parameters: [{ $ref: "#/components/parameters/UserId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [active, inactive] }
+      responses:
+        "200": { description: Updated account status }
+  /admin/users/{userId}/reset-password:
+    post:
+      tags: [Admin]
+      summary: Generate one-time temporary password (request body is empty)
+      parameters: [{ $ref: "#/components/parameters/UserId" }]
+      responses:
+        "200": { description: One-time temporary_password returned }
+  /rooms:
+    get:
+      tags: [Rooms]
+      summary: List classrooms visible to current professor or student
+      parameters:
+        - in: query
+          name: term_id
+          schema: { type: integer }
+        - in: query
+          name: archived
+          schema: { type: integer, enum: [0, 1] }
+      responses:
+        "200": { description: Room list; student entries include enrollment_status }
+    post:
+      tags: [Rooms]
+      summary: Create classroom for one section offering
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, subject_code, section_id]
+              properties:
+                name: { type: string, maxLength: 120 }
+                subject_code: { type: string, maxLength: 40 }
+                section_id: { type: integer }
+                term_id: { type: integer }
+      responses:
+        "201": { description: Created classroom }
+  /rooms/join:
+    post:
+      tags: [Rooms]
+      summary: Request to join a classroom by join code (pending approval)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [join_code]
+              properties:
+                join_code: { type: string }
+      responses:
+        "201": { description: New pending enrollment }
+        "200": { description: Existing enrollment status }
+  /rooms/{roomId}:
+    get:
+      tags: [Rooms]
+      summary: Get classroom; non-active students receive only the classroom card and status
+      parameters: [{ $ref: "#/components/parameters/RoomId" }]
+      responses:
+        "200": { description: Room and role-dependent class content }
+    put:
+      tags: [Rooms]
+      summary: Update classroom name, subject code or offering (offering locked after dependent activity)
+      parameters: [{ $ref: "#/components/parameters/RoomId" }]
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "200": { description: Updated classroom }
+        "409": { description: Section or term cannot change after enrollment or challenge history }
+    delete:
+      tags: [Rooms]
+      summary: Delete only an empty classroom; otherwise archive
+      parameters: [{ $ref: "#/components/parameters/RoomId" }]
+      responses:
+        "200": { description: Classroom deleted }
+        "409": { description: Classroom contains history }
+  /rooms/{roomId}/leave:
+    delete:
+      tags: [Rooms]
+      summary: Student cancels pending request or leaves active class while preserving work
+      parameters: [{ $ref: "#/components/parameters/RoomId" }]
+      responses:
+        "200": { description: Enrollment cancelled or marked removed }
+  /rooms/{roomId}/archive:
+    put:
+      tags: [Rooms]
+      summary: Archive or restore classroom
+      parameters: [{ $ref: "#/components/parameters/RoomId" }]
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "200": { description: Archive state changed }
+  /rooms/{roomId}/enrollments:
+    get:
+      tags: [Rooms]
+      summary: List classroom enrollments, optionally by status
+      parameters:
+        - { $ref: "#/components/parameters/RoomId" }
+        - in: query
+          name: status
+          schema: { type: string, enum: [pending, active, rejected, removed] }
+      responses:
+        "200": { description: Enrollment list }
+  /rooms/{roomId}/enrollments/{enrollmentId}:
+    post:
+      tags: [Rooms]
+      summary: Approve, reject, disable or re-enable enrollment
+      parameters:
+        - { $ref: "#/components/parameters/RoomId" }
+        - name: enrollmentId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [approve, reject, disable, enable] }
+      responses:
+        "200": { description: Enrollment status changed; disabled students retain their records and can be re-enabled }
+        "409": { description: Invalid transition from current status }
+  /rooms/{roomId}/roster/import:
+    post:
+      tags: [Rooms]
+      summary: Import and enroll student accounts (maximum 500); requires Student ID and school email
+      parameters: [{ $ref: "#/components/parameters/RoomId" }]
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "201": { description: created, existing and skipped results; all new accounts in this import share one random temporary password }
+        "400": { description: Invalid roster payload }
+        "403": { description: Only the professor who owns the classroom may import its roster }
+  /rooms/{roomId}/roster/export:
+    get:
+      tags: [Rooms]
+      summary: Export active and removed roster with submission summaries
+      parameters: [{ $ref: "#/components/parameters/RoomId" }]
+      responses:
+        "200": { description: columns and rows }
+  /rooms/{roomId}/challenges:
+    post:
+      tags: [Challenges]
+      summary: Create challenge in classroom
+      parameters: [{ $ref: "#/components/parameters/RoomId" }]
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "201": { description: Challenge created }
+  /rooms/{roomId}/challenges/import:
+    post:
+      tags: [Challenges]
+      summary: Bulk import 1–50 challenges atomically
+      description: Accepts the same challenge shape returned by the export endpoint. Every challenge must have a title, description, supported language and difficulty, 1–100 test cases, and a valid 100-point rubric. Any invalid item rejects the entire batch without partial imports. An empty deadline uses the seven-day default.
+      parameters: [{ $ref: "#/components/parameters/RoomId" }]
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "201": { description: Imported challenges }
+        "400": { description: Invalid challenge data; the batch is not imported }
+        "403": { description: The professor does not own this classroom }
+        "404": { description: Classroom not found }
+  /rooms/{roomId}/challenges/export:
+    get:
+      tags: [Challenges]
+      summary: Export challenges in import-compatible format
+      parameters: [{ $ref: "#/components/parameters/RoomId" }]
+      responses:
+        "200": { description: Challenge export }
+  /rooms/{roomId}/posts:
+    post:
+      tags: [Rooms]
+      summary: Create classroom announcement
+      parameters: [{ $ref: "#/components/parameters/RoomId" }]
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "201": { description: Announcement created }
+  /rooms/{roomId}/posts/{postId}:
+    delete:
+      tags: [Rooms]
+      summary: Delete classroom announcement
+      parameters:
+        - { $ref: "#/components/parameters/RoomId" }
+        - name: postId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Announcement deleted }
+  /rooms/{roomId}/live-monitor:
+    get:
+      tags: [Rooms]
+      summary: Live classroom submission monitor
+      parameters:
+        - { $ref: "#/components/parameters/RoomId" }
+        - in: query
+          name: challenge_id
+          schema: { type: integer }
+      responses:
+        "200": { description: Live monitor state }
+  /rooms/{roomId}/batch-approve:
+    post:
+      tags: [Submissions]
+      summary: Give full marks to eligible submissions for a challenge
+      parameters: [{ $ref: "#/components/parameters/RoomId" }]
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "200": { description: Approved submission count }
+  /challenges:
+    post:
+      tags: [Challenges]
+      summary: Create challenge
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "201": { description: Challenge created }
+  /challenges/{challengeId}:
+    get:
+      tags: [Challenges]
+      summary: Get challenge details
+      parameters: [{ $ref: "#/components/parameters/ChallengeId" }]
+      responses:
+        "200": { description: Challenge and test cases visible to caller }
+    put:
+      tags: [Challenges]
+      summary: Update challenge; language is locked after first submission
+      parameters: [{ $ref: "#/components/parameters/ChallengeId" }]
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "200": { description: Challenge updated }
+        "409": { description: Language cannot change after submissions exist }
+    delete:
+      tags: [Challenges]
+      summary: Delete owned challenge and dependent submissions
+      parameters: [{ $ref: "#/components/parameters/ChallengeId" }]
+      responses:
+        "200": { description: Challenge deleted }
+  /challenges/{challengeId}/run:
+    post:
+      tags: [Challenges]
+      summary: Run student code against challenge tests and custom cases
+      parameters: [{ $ref: "#/components/parameters/ChallengeId" }]
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "200": { description: Execution and test results }
+  /challenges/{challengeId}/submit:
+    post:
+      tags: [Submissions]
+      summary: Submit final challenge attempt (one attempt per student)
+      parameters: [{ $ref: "#/components/parameters/ChallengeId" }]
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "200": { description: Submitted and auto-graded result }
+  /challenges/{challengeId}/terminal:
+    post:
+      tags: [Challenges]
+      summary: Start interactive code terminal session
+      parameters: [{ $ref: "#/components/parameters/ChallengeId" }]
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "201": { description: Terminal session id and initial output }
+  /code/run:
+    post:
+      tags: [Challenges]
+      summary: Run professor reference solution against provided cases
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "200": { description: Reference execution results }
+  /terminal/{terminalId}:
+    get:
+      tags: [Challenges]
+      summary: Poll interactive terminal output
+      parameters: [{ $ref: "#/components/parameters/TerminalId" }]
+      responses:
+        "200": { description: Terminal output and status }
+    post:
+      tags: [Challenges]
+      summary: Send terminal input or EOF
+      parameters: [{ $ref: "#/components/parameters/TerminalId" }]
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "200": { description: Input accepted }
+    delete:
+      tags: [Challenges]
+      summary: Stop terminal session
+      parameters: [{ $ref: "#/components/parameters/TerminalId" }]
+      responses:
+        "200": { description: Terminal stopped }
+  /submissions:
+    get:
+      tags: [Submissions]
+      summary: List professor submissions with optional filters
+      parameters:
+        - in: query
+          name: language
+          schema: { type: string }
+        - in: query
+          name: status
+          schema: { type: string }
+        - in: query
+          name: room_id
+          schema: { type: integer }
+        - in: query
+          name: term_id
+          schema: { type: integer }
+        - in: query
+          name: section_id
+          schema: { type: integer }
+      responses:
+        "200": { description: Submission list including auto_score, manual_score and final_score }
+  /submissions/{submissionId}:
+    get:
+      tags: [Submissions]
+      summary: Get submission, test results, rubric breakdown, activity counts and review
+      parameters: [{ $ref: "#/components/parameters/SubmissionId" }]
+      responses:
+        "200": { description: Submission detail; includes auto_score, manual_score and final_score }
+    put:
+      tags: [Submissions]
+      summary: Save in-progress student draft
+      parameters: [{ $ref: "#/components/parameters/SubmissionId" }]
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "200": { description: Draft saved }
+        "400": { description: Submission is no longer in progress }
+  /submissions/{submissionId}/submit:
+    post:
+      tags: [Submissions]
+      summary: Submit an existing in-progress submission
+      parameters: [{ $ref: "#/components/parameters/SubmissionId" }]
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "200": { description: Auto-graded submission }
+  /submissions/{submissionId}/review:
+    post:
+      tags: [Submissions]
+      summary: Save professor rubric scores and feedback
+      parameters: [{ $ref: "#/components/parameters/SubmissionId" }]
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "200": { description: Saved auto_score, manual_score and final_score }
+  /submissions/{submissionId}/grade:
+    post:
+      tags: [Submissions]
+      summary: Legacy-compatible grading route using the same rubric grading operation
+      parameters: [{ $ref: "#/components/parameters/SubmissionId" }]
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "200": { description: Saved score breakdown }
+  /activity-log:
+    post:
+      tags: [Submissions]
+      summary: Increment allowed activity telemetry counters for an in-progress submission
+      requestBody: { $ref: "#/components/requestBodies/JsonObject" }
+      responses:
+        "200": { description: Activity counters updated }
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: PHPSESSID
+  requestBodies:
+    JsonObject:
+      required: true
+      content:
+        application/json:
+          schema: { type: object, additionalProperties: true }
+  parameters:
+    ProgramId: { name: programId, in: path, required: true, schema: { type: integer } }
+    SectionId: { name: sectionId, in: path, required: true, schema: { type: integer } }
+    TermId: { name: termId, in: path, required: true, schema: { type: integer } }
+    UserId: { name: userId, in: path, required: true, schema: { type: integer } }
+    RoomId: { name: roomId, in: path, required: true, schema: { type: integer } }
+    ChallengeId: { name: challengeId, in: path, required: true, schema: { type: integer } }
+    SubmissionId: { name: submissionId, in: path, required: true, schema: { type: integer } }
+    TerminalId: { name: terminalId, in: path, required: true, schema: { type: string, pattern: "^[a-f0-9]{32}$" } }
+  schemas:
+    Program:
+      type: object
+      properties:
+        program_id: { type: integer }
+        code: { type: string }
+        name: { type: string }
+        is_active: { type: boolean }
+    Section:
+      type: object
+      properties:
+        section_id: { type: integer }
+        program_id: { type: integer }
+        program_code: { type: string }
+        year_level: { type: integer }
+        name: { type: string }
+        label: { type: string }
+    Term:
+      type: object
+      properties:
+        term_id: { type: integer }
+        school_year: { type: string }
+        semester: { type: string, enum: ["1st Semester", "2nd Semester", Summer] }
+        status: { type: string, enum: [open, closed] }
+        is_current: { type: boolean }
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+        code: { type: string }
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Authentication required or credentials invalid
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Authenticated account is not allowed to access this resource
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }

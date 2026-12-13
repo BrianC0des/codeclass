@@ -6,43 +6,40 @@
 declare(strict_types=1);
 
 require __DIR__ . '/../src/db.php';
-require __DIR__ . '/../src/institutions.php';
 
 $pdo = db();
 $pdo->exec('SET SESSION TRANSACTION READ ONLY');
 $pdo->beginTransaction();
 $one = static fn (string $sql) => (int)$pdo->query($sql)->fetchColumn();
-
-foreach (['institutions', 'users', 'rooms', 'enrollments', 'challenges', 'submissions', 'reviews'] as $t) {
-    echo str_pad($t, 14), $one("SELECT COUNT(*) FROM $t"), "\n";
+$version = $pdo->query("SELECT setting_value FROM system_settings WHERE setting_key = 'schema_version'")->fetchColumn();
+echo 'schema version: ', $version === false ? 'unknown' : $version, "\n";
+if ($version !== '13') {
+    echo "This check is for schema version 13. Run: php scripts/migrate_phase13_academic_model.php --dry-run\n";
+    $pdo->rollBack();
+    exit(0);
 }
-$wrong = [];
+
+foreach (['users', 'programs', 'academic_terms', 'sections', 'section_offerings', 'student_academic_records', 'rooms', 'enrollments', 'challenges', 'submissions', 'reviews'] as $t) {
+    echo str_pad($t, 26), $one("SELECT COUNT(*) FROM $t"), "\n";
+}
 $weak = [];
 $common = ['password123', 'password', 'admin123', '12345678', 'qwerty123'];
-foreach ($pdo->query('SELECT u.user_id, u.email, u.role, u.is_admin, u.password_hash, u.institution_id, u.is_verified FROM users u ORDER BY user_id') as $u) {
-    $want = resolve_institution_id($pdo, $u['email']);
-    if ($want === null || $want !== (int)$u['institution_id']) {
-        $wrong[] = (int)$u['user_id'];
-    }
+foreach ($pdo->query('SELECT user_id, role, password_hash FROM users ORDER BY user_id') as $u) {
     foreach ($common as $guess) {
         if (password_verify($guess, $u['password_hash'])) {
-            $weak[] = "#{$u['user_id']} ({$u['role']}" . ($u['is_admin'] ? ', admin' : '') . ')';
+            $weak[] = "#{$u['user_id']} ({$u['role']})";
             break;
         }
     }
-    if ((int)$u['user_id'] === 8 || (int)$u['user_id'] === 9) {
-        $id = (int)$u['user_id'];
-        echo "user #$id: {$u['role']}, verified={$u['is_verified']}, rooms owned=", $one("SELECT COUNT(*) FROM rooms WHERE created_by = $id"),
-            ', classes joined=', $one("SELECT COUNT(*) FROM enrollments WHERE student_id = $id"),
-            ', submissions=', $one("SELECT COUNT(*) FROM submissions WHERE student_id = $id"), "\n";
-    }
 }
-echo 'accounts whose school does not match their email: ', $wrong ? implode(', ', $wrong) : 'none', "\n";
 echo 'accounts with a common password: ', $weak ? implode(', ', $weak) : 'none', "\n";
-echo 'rooms in a different school from their professor: ', $one('SELECT COUNT(*) FROM rooms r JOIN users u ON u.user_id = r.created_by WHERE r.institution_id <> u.institution_id'), "\n";
-echo 'rooms owned by a non-professor: ', $one('SELECT COUNT(*) FROM rooms r JOIN users u ON u.user_id = r.created_by WHERE u.role <> "professor"'), "\n";
-echo 'enrollments across schools: ', $one('SELECT COUNT(*) FROM enrollments e JOIN rooms r ON r.room_id = e.room_id JOIN users u ON u.user_id = e.student_id WHERE r.institution_id <> u.institution_id'), "\n";
+echo 'accounts that must change their password: ', $one('SELECT COUNT(*) FROM users WHERE must_change_password = 1'), "\n";
+echo 'active administrators: ', $one("SELECT COUNT(*) FROM users WHERE role = 'admin' AND status = 'active'"), "\n";
+echo 'current terms (should be 1): ', $one('SELECT COUNT(*) FROM academic_terms WHERE is_current = 1'), "\n";
+echo 'students without a section this term: ', $one("SELECT COUNT(*) FROM users u WHERE u.role = 'student' AND NOT EXISTS (
+    SELECT 1 FROM student_academic_records r JOIN academic_terms t ON t.term_id = r.term_id AND t.is_current = 1 WHERE r.student_id = u.user_id)"), "\n";
+echo 'pending join requests: ', $one("SELECT COUNT(*) FROM enrollments WHERE status = 'pending'"), "\n";
+echo 'submissions in progress / submitted / graded / reviewed: ', implode(' / ', array_map(
+    static fn (string $s) => $one("SELECT COUNT(*) FROM submissions WHERE status = '$s'"), ['in_progress', 'submitted', 'graded', 'reviewed'])), "\n";
 echo 'duplicate names: ', $one('SELECT COUNT(*) FROM (SELECT 1 FROM users GROUP BY first_name, last_name HAVING COUNT(*) > 1) d'), "\n";
-echo 'administrators: ', $one('SELECT COUNT(*) FROM users WHERE is_admin = 1'), "\n";
-echo 'schools with an administrator: ', $one('SELECT COUNT(DISTINCT institution_id) FROM users WHERE is_admin = 1'), "\n";
 $pdo->rollBack();

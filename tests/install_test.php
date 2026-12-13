@@ -11,15 +11,9 @@ $c = (require "$root/config.php")['db'];
 $opts = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC];
 $server = "mysql:host={$c['host']};port={$c['port']};charset=utf8mb4";
 
-$schema = (string)file_get_contents("$root/db/schema.sql");
-$schema = preg_replace('/^(DROP DATABASE IF EXISTS|CREATE DATABASE|USE) coderoom\b/m', '$1 ' . DB, $schema, -1, $n);
-if ($n !== 3) {
-    throw new RuntimeException('schema.sql header changed; refusing to run.');
-}
 $boot = new PDO($server, $c['user'], $c['pass'], $opts);
-$st = $boot->query($schema);
-while ($st->nextRowset()) { /* surface errors */ }
-$st = null;
+$boot->exec('DROP DATABASE IF EXISTS ' . DB);
+$boot->exec('CREATE DATABASE ' . DB . ' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
 $pdo = new PDO("$server;dbname=" . DB, $c['user'], $c['pass'], $opts);
 
 $creds = sys_get_temp_dir() . '/coderoom_install_' . bin2hex(random_bytes(6));
@@ -33,10 +27,12 @@ function run(string $script, array $args = []): array
     $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     return [proc_close($p), $out];
 }
+/** The same steps, in the same order, as `./coderoom start` (phase 13 is already applied on a clean install). */
 function startup(): array
 {
     $codes = [];
-    foreach (['migrate_phase10_institutions_posts.php', 'seed_demo_accounts.php', 'seed_default_admin.php'] as $s) {
+    foreach (['migrate_phase10_institutions_posts.php', 'migrate_phase11_account_status_and_integrity.php', 'migrate_phase12_remove_subscriptions.php',
+              'migrate_phase13_academic_model.php', 'seed_demo_accounts.php', 'seed_default_admin.php'] as $s) {
         $codes[$s] = run($s)[0];
     }
     return $codes;
@@ -49,60 +45,67 @@ function ok(string $name, bool $cond, mixed $detail = null): void
     echo $cond ? "  ok    $name\n" : "  FAIL  $name " . json_encode($detail) . "\n";
 }
 $users = static fn () => $pdo->query('SELECT * FROM users ORDER BY user_id')->fetchAll();
-$school = static fn (string $email) => $pdo->query('SELECT i.domain FROM users u JOIN institutions i ON i.id = u.institution_id WHERE u.email = ' . $pdo->quote($email))->fetchColumn();
+$role = static fn (string $email) => $pdo->query('SELECT role FROM users WHERE email = ' . $pdo->quote($email))->fetchColumn();
+$tableCount = static fn () => (int)$pdo->query('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()')->fetchColumn();
 
 echo "Fresh install\n";
+[$code, $out] = run('install_schema.php');
+ok('clean install loads the schema into an empty database', $code === 0 && $tableCount() === 17, $out);
+[$code] = run('install_schema.php');
+ok('clean install refuses a database that already has tables', $code === 1 && $tableCount() === 17);
 $codes = startup();
 ok('first start succeeds', array_sum($codes) === 0, $codes);
-ok('five demo accounts, all at WMSU', count($users()) === 5 && $school('admin@wmsu.edu.ph') === 'wmsu.edu.ph' && $school('student3@wmsu.edu.ph') === 'wmsu.edu.ph');
+ok('legacy migrations and phase 13 leave a version-13 schema alone', !$pdo->query("SHOW TABLES LIKE 'institutions'")->fetchColumn()
+    && $pdo->query("SELECT setting_value FROM system_settings WHERE setting_key = 'schema_version'")->fetchColumn() === '13');
+ok('five demo accounts with real roles', count($users()) === 5 && $role('admin@wmsu.edu.ph') === 'admin' && $role('prof@wmsu.edu.ph') === 'professor' && $role('student3@wmsu.edu.ph') === 'student');
 
 echo "Fallback administrator\n";
-$pdo->exec('DELETE FROM users');
+$refused = false;
+try { $pdo->exec('DELETE FROM users'); } catch (PDOException) { $refused = true; }
+ok('the database refuses to delete the last active admin', $refused && $role('admin@wmsu.edu.ph') === 'admin');
+$wipe = static function () use ($pdo): void {
+    $pdo->exec("UPDATE users SET role = 'professor' WHERE role = 'admin'");
+    $pdo->exec('DELETE FROM users');
+};
+$wipe();
 [$code, $out] = run('seed_default_admin.php');
-ok('default admin is created with a school (no default institution id)', $code === 0 && $school('admin@wmsu.edu.ph') === 'wmsu.edu.ph', $code);
+$fallback = $pdo->query("SELECT role, must_change_password FROM users WHERE email = 'admin@wmsu.edu.ph'")->fetch();
+ok('default admin is created with the admin role and a forced password change', $code === 0 && $fallback == ['role' => 'admin', 'must_change_password' => 1], [$code, $fallback]);
 $before = $users();
 [$code] = run('seed_default_admin.php');
 ok('running it again changes nothing', $code === 0 && $users() === $before);
-$pdo->exec('UPDATE users SET is_admin = 0');
+$pdo->exec("UPDATE users SET role = 'professor'");
 $before = $users();
 [$code] = run('seed_default_admin.php');
 ok('an existing non-admin account with that address is left alone', $code === 0 && $users() === $before, $code);
-$pdo->exec('DELETE FROM users');
-$pdo->exec("UPDATE institutions SET domain = 'renamed.edu.ph' WHERE domain = 'wmsu.edu.ph'");
-[$code] = run('seed_default_admin.php');
-ok('unregistered domain fails safely instead of using school 1', $code === 0 && $users() === [], $code);
-$pdo->exec("UPDATE institutions SET domain = 'wmsu.edu.ph' WHERE domain = 'renamed.edu.ph'");
+$wipe();
 
 echo "Repeated startup\n";
 startup();
 $pdo->exec('UPDATE users SET password_hash = ' . $pdo->quote(password_hash(bin2hex(random_bytes(8)), PASSWORD_DEFAULT)) . ", first_name = 'Renamed', failed_login_attempts = 3 WHERE email = 'prof@wmsu.edu.ph'");
-$ids = $pdo->query('SELECT domain, id FROM institutions')->fetchAll(PDO::FETCH_KEY_PAIR);
-$add = $pdo->prepare("INSERT INTO users (institution_id, first_name, last_name, email, password_hash, role, is_verified) VALUES (?, 'Test', 'User', ?, 'x', 'student', 1)");
-foreach (['a@adzu.edu.ph' => 'adzu.edu.ph', 'z@zppsu.edu.ph' => 'zppsu.edu.ph', 's@student.wmsu.edu.ph' => 'wmsu.edu.ph'] as $email => $domain) {
-    $add->execute([$ids[$domain], $email]);
-}
+$pdo->exec("INSERT INTO programs (code, name) VALUES ('BSCS', 'Computer Science')");
+$pdo->exec("INSERT INTO academic_terms (school_year, semester, is_current) VALUES ('2026-2027', '1st Semester', 1)");
+$pdo->exec("INSERT INTO sections (program_id, year_level, name) SELECT program_id, 2, '2A' FROM programs");
+$pdo->exec('INSERT INTO section_offerings (section_id, term_id) SELECT s.section_id, t.term_id FROM sections s, academic_terms t');
 $profId = (int)$pdo->query("SELECT user_id FROM users WHERE email = 'prof@wmsu.edu.ph'")->fetchColumn();
-$pdo->exec("INSERT INTO rooms (institution_id, created_by, name, join_code) VALUES ({$ids['wmsu.edu.ph']}, $profId, 'Kept', 'KEEP22')");
+$pdo->exec("INSERT INTO rooms (professor_id, offering_id, name, subject_code, join_code) SELECT $profId, offering_id, 'Kept', 'CS 1', 'KEEP22' FROM section_offerings");
 $before = $users();
 $roomsBefore = $pdo->query('SELECT * FROM rooms')->fetchAll();
 $codes = startup();
 $codes2 = startup();
 ok('two more starts succeed', array_sum($codes) + array_sum($codes2) === 0, [$codes, $codes2]);
-ok('no account is changed: passwords, names, counters and schools', $users() === $before);
-ok('rooms are unchanged', $pdo->query('SELECT * FROM rooms')->fetchAll() === $roomsBefore);
-ok('ADZU, ZPPSU and subdomain accounts stay put', $school('a@adzu.edu.ph') === 'adzu.edu.ph' && $school('z@zppsu.edu.ph') === 'zppsu.edu.ph' && $school('s@student.wmsu.edu.ph') === 'wmsu.edu.ph');
+ok('no account is changed: passwords, names and counters', $users() === $before);
+ok('classes are unchanged', $pdo->query('SELECT * FROM rooms')->fetchAll() === $roomsBefore);
 ok('handout does not list a changed password', str_contains((string)file_get_contents("$creds/DEMO-ACCOUNTS.md"), 'not reset'));
 [$code] = run('seed_demo_accounts.php', ['--reset']);
 ok('--reset is the only way to reset a demo account', $code === 0 && $users() !== $before);
 
-require "$root/src/institutions.php";
-echo "Domain resolution\n";
-ok('parent domain covers a subdomain', resolve_institution_id($pdo, 'x@cs.adzu.edu.ph') === (int)$ids['adzu.edu.ph']);
-ok('look-alike and unknown domains resolve to nothing',
-    resolve_institution_id($pdo, 'x@evilwmsu.edu.ph') === null
-    && resolve_institution_id($pdo, 'x@wmsu.edu.ph.evil.com') === null
-    && resolve_institution_id($pdo, 'x@gmail.com') === null
-    && resolve_institution_id($pdo, 'x@edu.ph') === null);
+echo "Sign-up email domains\n";
+putenv('ALLOWED_EMAIL_DOMAINS=wmsu.edu.ph');
+require_once "$root/src/academic.php";
+ok('the school domain and its subdomains are accepted', email_domain_allowed('x@wmsu.edu.ph') && email_domain_allowed('x@student.wmsu.edu.ph'));
+ok('look-alike and other domains are refused',
+    !email_domain_allowed('x@evilwmsu.edu.ph') && !email_domain_allowed('x@wmsu.edu.ph.evil.com') && !email_domain_allowed('x@gmail.com') && !email_domain_allowed('x@edu.ph'));
 
 $boot->exec('DROP DATABASE ' . DB);
 array_map('unlink', glob("$creds/{,.}[!.]*", GLOB_BRACE) ?: []);

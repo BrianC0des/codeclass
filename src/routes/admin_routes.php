@@ -1,518 +1,383 @@
 <?php
 declare(strict_types=1);
 
+/**
+ * Admin: accounts, programs, sections and academic terms. Admins never see classroom content,
+ * submissions or grades (only counts). Public reads used by sign-up live here too.
+ */
+
 require_once __DIR__ . '/../db.php';
 require_once __DIR__ . '/../response.php';
 require_once __DIR__ . '/../auth.php';
-require_once __DIR__ . '/../term.php';
+require_once __DIR__ . '/../roster.php';
+
+function audit_admin_user_action(PDO $pdo, int $adminId, ?int $targetUserId, string $action, array $details = []): void
+{
+    $pdo->prepare('INSERT INTO admin_audit_logs (admin_id, target_user_id, action, details) VALUES (?, ?, ?, ?)')
+        ->execute([$adminId, $targetUserId, $action, json_encode($details, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)]);
+}
+
+function list_terms(PDO $pdo): array
+{
+    return array_map(static fn ($t) => [
+        'term_id' => (int)$t['term_id'], 'school_year' => $t['school_year'], 'semester' => $t['semester'],
+        'status' => $t['status'], 'is_current' => (bool)$t['is_current'],
+    ], $pdo->query("SELECT term_id, school_year, semester, status, is_current FROM academic_terms
+                    ORDER BY school_year DESC, FIELD(semester, 'Summer', '2nd Semester', '1st Semester')")->fetchAll());
+}
+
+function list_sections(PDO $pdo, ?int $programId = null, bool $activeOnly = false): array
+{
+    $sql = 'SELECT s.section_id, s.program_id, p.code AS program_code, s.year_level, s.name FROM sections s JOIN programs p ON p.program_id = s.program_id';
+    $where = [];
+    $args = [];
+    if ($programId) {
+        $where[] = 's.program_id = ?';
+        $args[] = $programId;
+    }
+    if ($activeOnly) {
+        $where[] = 'p.is_active = 1';
+    }
+    $stmt = $pdo->prepare($sql . ($where ? ' WHERE ' . implode(' AND ', $where) : '') . ' ORDER BY p.code, s.year_level, s.name');
+    $stmt->execute($args);
+    return array_map(static fn ($s) => [
+        'section_id' => (int)$s['section_id'], 'program_id' => (int)$s['program_id'], 'program_code' => $s['program_code'],
+        'year_level' => (int)$s['year_level'], 'name' => $s['name'], 'label' => section_label($s['program_code'], $s['year_level'], $s['name']),
+    ], $stmt->fetchAll());
+}
+
+function list_programs(PDO $pdo, bool $activeOnly = false): array
+{
+    return array_map(static fn ($p) => ['program_id' => (int)$p['program_id'], 'code' => $p['code'], 'name' => $p['name'], 'is_active' => (bool)$p['is_active']],
+        $pdo->query('SELECT program_id, code, name, is_active FROM programs' . ($activeOnly ? ' WHERE is_active = 1' : '') . ' ORDER BY code')->fetchAll());
+}
+
+/** True when MySQL refused a change because rows still depend on it (FK RESTRICT or a guard trigger). */
+function is_integrity_refusal(PDOException $e): bool
+{
+    return in_array((int)($e->errorInfo[1] ?? 0), [1451, 1452, 3819, 1644], true) || $e->getCode() === '45000';
+}
 
 function handle_admin_routes(string $method, string $path): bool
 {
     $pdo = db();
 
-    // PHASE 5: GET /api/institutions (public or authenticated list of institutions and pricing tiers)
-    if ($method === 'GET' && ($path === '/api/institutions' || $path === '/api/admin/institutions')) {
-        $stmt = $pdo->query('
-            SELECT id, name, short_name, domain, plan_tier, max_students, status, created_at
-            FROM institutions
-            ORDER BY id ASC
-        ');
-        $institutions = $stmt->fetchAll();
-        json_response(['institutions' => $institutions]);
-        return true;
+    // ---- Public reads (sign-up and forms) -------------------------------------------------------
+    // GET /api/academic-structure: active programs, their sections and the current term.
+    if ($method === 'GET' && $path === '/api/academic-structure') {
+        json_response(['programs' => list_programs($pdo, true), 'sections' => list_sections($pdo, null, true), 'current_term' => current_term($pdo)]);
+    }
+
+    // GET /api/terms (any signed-in user): every term, newest first.
+    if ($method === 'GET' && $path === '/api/terms') {
+        require_auth();
+        json_response(['terms' => list_terms($pdo), 'current_term' => current_term($pdo)]);
     }
 
     if (!str_starts_with($path, '/api/admin')) {
         return false;
     }
-
     $admin = require_admin();
+    $adminId = (int)$admin['user_id'];
 
-    // POST /api/admin/academic-term (Configure School Year & Semester)
-    if ($method === 'POST' && $path === '/api/admin/academic-term') {
-        $body = read_json();
-        $mode = in_array($body['term_mode'] ?? '', ['auto', 'manual'], true) ? $body['term_mode'] : 'auto';
-        $schoolYear = trim($body['school_year'] ?? '');
-        $semester = trim($body['semester'] ?? '');
-
-        save_academic_term($pdo, (int)$admin['institution_id'], $mode, $schoolYear, $semester);
-
-        json_response(get_academic_term_config($pdo, (int)$admin['institution_id']));
-        return true;
-    }
-
-    // GET /api/admin/overview
+    // GET /api/admin/overview: account and classroom counts plus the audit log. No classroom content.
     if ($method === 'GET' && $path === '/api/admin/overview') {
-        $students = (int)$pdo->query('SELECT COUNT(*) FROM users WHERE role = "student"')->fetchColumn();
-        $professors = (int)$pdo->query('SELECT COUNT(*) FROM users WHERE role = "professor"')->fetchColumn();
-        $rooms = (int)$pdo->query('SELECT COUNT(*) FROM rooms')->fetchColumn();
-        $submissions = (int)$pdo->query('SELECT COUNT(*) FROM submissions WHERE status != "in_progress"')->fetchColumn();
-
+        $count = static fn (string $sql) => (int)$pdo->query($sql)->fetchColumn();
         json_response([
-            'students'    => $students,
-            'professors'  => $professors,
-            'rooms'       => $rooms,
-            'submissions' => $submissions,
-            'schools'     => $pdo->query('
-                SELECT i.id, i.name, i.short_name, i.domain, i.plan_tier, i.max_students, i.status,
-                       (SELECT COUNT(*) FROM users u WHERE u.institution_id = i.id AND u.role = "student") AS student_count
-                FROM institutions i ORDER BY i.name
-            ')->fetchAll(),
-            'logs'        => $pdo->query('
-                SELECT l.log_id, l.action, l.details, l.created_at, CONCAT(u.first_name, " ", u.last_name) AS actor
-                FROM admin_audit_logs l LEFT JOIN users u ON u.user_id = l.admin_id
-                ORDER BY l.log_id DESC LIMIT 200
-            ')->fetchAll(),
+            'students'   => $count("SELECT COUNT(*) FROM users WHERE role = 'student' AND status = 'active'"),
+            'professors' => $count("SELECT COUNT(*) FROM users WHERE role = 'professor' AND status = 'active'"),
+            'admins'     => $count("SELECT COUNT(*) FROM users WHERE role = 'admin' AND status = 'active'"),
+            'inactive'   => $count("SELECT COUNT(*) FROM users WHERE status = 'inactive'"),
+            'classrooms' => $count('SELECT COUNT(*) FROM rooms WHERE is_archived = 0'),
+            'current_term' => current_term($pdo),
+            'logs' => $pdo->query('SELECT l.log_id, l.action, l.details, l.created_at, l.target_user_id, CONCAT(u.first_name, " ", u.last_name) AS actor
+                                   FROM admin_audit_logs l LEFT JOIN users u ON u.user_id = l.admin_id ORDER BY l.log_id DESC LIMIT 200')->fetchAll(),
         ]);
-        return true;
     }
 
-    // PHASE 5: POST /api/admin/institutions (create school tenant)
-    if ($method === 'POST' && $path === '/api/admin/institutions') {
-        $body = read_json();
-        $name = trim($body['name'] ?? '');
-        $shortName = trim($body['short_name'] ?? '');
-        $domain = strtolower(trim($body['domain'] ?? ''));
-        $planTier = $body['plan_tier'] ?? 'institutional';
-        $maxStudents = max(1, (int)($body['max_students'] ?? 5000));
-        $status = $body['status'] ?? 'active';
-
-        $validTiers = ['department', 'college', 'institutional'];
-        if (!in_array($planTier, $validTiers, true)) {
-            $planTier = 'institutional';
+    // ---- Programs -----------------------------------------------------------------------------------
+    if ($method === 'GET' && $path === '/api/admin/programs') {
+        json_response(['programs' => list_programs($pdo)]);
+    }
+    if ($method === 'POST' && $path === '/api/admin/programs') {
+        $b = read_json();
+        $code = strtoupper(trim((string)($b['code'] ?? '')));
+        $name = trim((string)($b['name'] ?? ''));
+        if (!preg_match('/^[A-Z0-9-]{2,20}$/', $code) || $name === '' || mb_strlen($name) > 160) {
+            json_error('Enter a program code (2-20 letters, digits or dashes) and a name (up to 160 characters)');
         }
-
-        $validStatuses = ['active', 'trial', 'suspended'];
-        if (!in_array($status, $validStatuses, true)) {
-            $status = 'active';
+        try {
+            $pdo->prepare('INSERT INTO programs (code, name) VALUES (?, ?)')->execute([$code, $name]);
+        } catch (PDOException $e) {
+            json_error('A program with that code already exists', 409);
         }
-
-        if ($name === '' || $shortName === '' || $domain === '') {
-            json_error('Institution name, short_name, and domain are required');
+        audit_admin_user_action($pdo, $adminId, null, 'program_created', ['code' => $code]);
+        json_response(['program' => ['program_id' => (int)$pdo->lastInsertId(), 'code' => $code, 'name' => $name, 'is_active' => true]], 201);
+    }
+    if ($method === 'PUT' && preg_match('#^/api/admin/programs/(\d+)$#', $path, $m)) {
+        $b = read_json();
+        $cur = $pdo->prepare('SELECT * FROM programs WHERE program_id = ?');
+        $cur->execute([(int)$m[1]]);
+        $p = $cur->fetch() ?: json_error('Program not found', 404);
+        $name = array_key_exists('name', $b) ? trim((string)$b['name']) : $p['name'];
+        $active = array_key_exists('is_active', $b) ? (int)(bool)$b['is_active'] : (int)$p['is_active'];
+        if ($name === '' || mb_strlen($name) > 160) {
+            json_error('Program name is required (up to 160 characters)');
         }
-
-        $chk = $pdo->prepare('SELECT id FROM institutions WHERE domain = ? LIMIT 1');
-        $chk->execute([$domain]);
-        if ($chk->fetch()) {
-            json_error('An institution with this domain already exists', 409);
-        }
-
-        $stmt = $pdo->prepare('
-            INSERT INTO institutions (name, short_name, domain, plan_tier, max_students, status)
-            VALUES (?, ?, ?, ?, ?, ?)
-        ');
-        $stmt->execute([$name, $shortName, $domain, $planTier, $maxStudents, $status]);
-        $newId = (int)$pdo->lastInsertId();
-
-        json_response([
-            'institution' => [
-                'id'           => $newId,
-                'name'         => $name,
-                'short_name'   => $shortName,
-                'domain'       => $domain,
-                'plan_tier'    => $planTier,
-                'max_students' => $maxStudents,
-                'status'       => $status,
-            ]
-        ], 201);
-        return true;
+        $pdo->prepare('UPDATE programs SET name = ?, is_active = ? WHERE program_id = ?')->execute([$name, $active, (int)$m[1]]);
+        audit_admin_user_action($pdo, $adminId, null, 'program_updated', ['code' => $p['code'], 'is_active' => (bool)$active]);
+        json_response(['program' => ['program_id' => (int)$m[1], 'code' => $p['code'], 'name' => $name, 'is_active' => (bool)$active]]);
     }
 
-    // PHASE 5: PUT /api/admin/institutions/:id (update tier/status/max_students)
-    if ($method === 'PUT' && preg_match('#^/api/admin/institutions/(\d+)$#', $path, $m)) {
-        $instId = (int)$m[1];
-        $body = read_json();
-
-        $stmt = $pdo->prepare('SELECT id, name, short_name, domain, plan_tier, max_students, status FROM institutions WHERE id = ? LIMIT 1');
-        $stmt->execute([$instId]);
-        $inst = $stmt->fetch();
-        if (!$inst) {
-            json_error('Institution not found', 404);
+    // ---- Sections -----------------------------------------------------------------------------------
+    if ($method === 'GET' && $path === '/api/admin/sections') {
+        json_response(['sections' => list_sections($pdo, (int)($_GET['program_id'] ?? 0) ?: null)]);
+    }
+    if ($method === 'POST' && $path === '/api/admin/sections') {
+        $b = read_json();
+        $programId = (int)($b['program_id'] ?? 0);
+        $year = (int)($b['year_level'] ?? 0);
+        $name = strtoupper(trim((string)($b['name'] ?? '')));
+        if ($programId <= 0 || $year < 1 || $year > 5 || !preg_match('/^[A-Z0-9 -]{1,20}$/', $name)) {
+            json_error('Choose a program, a year level from 1 to 5, and a section name (up to 20 letters or digits)');
         }
-
-        $name = trim($body['name'] ?? $inst['name']);
-        $shortName = trim($body['short_name'] ?? $inst['short_name']);
-        $domain = strtolower(trim($body['domain'] ?? $inst['domain']));
-        $planTier = $body['plan_tier'] ?? $inst['plan_tier'];
-        $maxStudents = isset($body['max_students']) ? max(1, (int)$body['max_students']) : (int)$inst['max_students'];
-        $status = $body['status'] ?? $inst['status'];
-        if ($name === '' || $shortName === '' || $domain === ''
-            || !in_array($planTier, ['department', 'college', 'institutional'], true)
-            || !in_array($status, ['active', 'trial', 'suspended'], true)) {
-            json_error('Name, short name, domain, plan and status must all be valid.');
+        try {
+            $pdo->prepare('INSERT INTO sections (program_id, year_level, name) VALUES (?, ?, ?)')->execute([$programId, $year, $name]);
+        } catch (PDOException $e) {
+            json_error((int)($e->errorInfo[1] ?? 0) === 1062 ? 'That section already exists' : 'Program not found', (int)($e->errorInfo[1] ?? 0) === 1062 ? 409 : 400);
         }
-        $taken = $pdo->prepare('SELECT 1 FROM institutions WHERE domain = ? AND id <> ?');
-        $taken->execute([$domain, $instId]);
-        if ($taken->fetchColumn()) {
-            json_error('An institution with this domain already exists', 409);
+        $id = (int)$pdo->lastInsertId();
+        audit_admin_user_action($pdo, $adminId, null, 'section_created', ['section_id' => $id]);
+        json_response(['section' => array_values(array_filter(list_sections($pdo, $programId), static fn ($s) => $s['section_id'] === $id))[0]], 201);
+    }
+    if ($method === 'DELETE' && preg_match('#^/api/admin/sections/(\d+)$#', $path, $m)) {
+        try {
+            $del = $pdo->prepare('DELETE FROM sections WHERE section_id = ?');
+            $del->execute([(int)$m[1]]);
+        } catch (PDOException $e) {
+            json_error('This section is used by classes or student records, so it is kept as history.', 409);
         }
-
-        $upd = $pdo->prepare('
-            UPDATE institutions
-            SET name = ?, short_name = ?, domain = ?, plan_tier = ?, max_students = ?, status = ?
-            WHERE id = ?
-        ');
-        $upd->execute([$name, $shortName, $domain, $planTier, $maxStudents, $status, $instId]);
-
-        json_response([
-            'institution' => [
-                'id'           => $instId,
-                'name'         => $name,
-                'short_name'   => $shortName,
-                'domain'       => $domain,
-                'plan_tier'    => $planTier,
-                'max_students' => $maxStudents,
-                'status'       => $status,
-            ]
-        ]);
-        return true;
+        $del->rowCount() || json_error('Section not found', 404);
+        audit_admin_user_action($pdo, $adminId, null, 'section_deleted', ['section_id' => (int)$m[1]]);
+        json_response(['success' => true]);
     }
 
-    // GET /api/admin/users
+    // ---- Academic terms -------------------------------------------------------------------------------
+    if ($method === 'GET' && $path === '/api/admin/terms') {
+        json_response(['terms' => list_terms($pdo), 'current_term' => current_term($pdo)]);
+    }
+    if ($method === 'POST' && $path === '/api/admin/terms') {
+        $b = read_json();
+        $sy = trim((string)($b['school_year'] ?? ''));
+        $sem = (string)($b['semester'] ?? '');
+        if (!preg_match('/^(\d{4})-(\d{4})$/', $sy, $mm) || (int)$mm[2] !== (int)$mm[1] + 1 || !in_array($sem, SEMESTERS, true)) {
+            json_error('Enter a school year like 2026-2027 and choose a semester');
+        }
+        try {
+            $pdo->prepare('INSERT INTO academic_terms (school_year, semester) VALUES (?, ?)')->execute([$sy, $sem]);
+        } catch (PDOException $e) {
+            json_error('That term already exists', 409);
+        }
+        $id = (int)$pdo->lastInsertId();
+        if (!empty($b['make_current'])) {
+            $pdo->beginTransaction();
+            $pdo->exec('UPDATE academic_terms SET is_current = 0 WHERE is_current = 1');
+            $pdo->prepare('UPDATE academic_terms SET is_current = 1 WHERE term_id = ?')->execute([$id]);
+            $pdo->commit();
+        }
+        audit_admin_user_action($pdo, $adminId, null, 'term_created', ['school_year' => $sy, 'semester' => $sem]);
+        json_response(['terms' => list_terms($pdo), 'current_term' => current_term($pdo)], 201);
+    }
+    // POST /api/admin/terms/:id/current: make an open term the current one.
+    if ($method === 'POST' && preg_match('#^/api/admin/terms/(\d+)/current$#', $path, $m)) {
+        $st = $pdo->prepare('SELECT status FROM academic_terms WHERE term_id = ?');
+        $st->execute([(int)$m[1]]);
+        $status = $st->fetchColumn();
+        $status === false && json_error('Term not found', 404);
+        $status === 'closed' && json_error('A closed term cannot become current', 409);
+        $pdo->beginTransaction();
+        $pdo->exec('UPDATE academic_terms SET is_current = 0 WHERE is_current = 1');
+        $pdo->prepare('UPDATE academic_terms SET is_current = 1 WHERE term_id = ?')->execute([(int)$m[1]]);
+        $pdo->commit();
+        audit_admin_user_action($pdo, $adminId, null, 'term_set_current', ['term_id' => (int)$m[1]]);
+        json_response(['terms' => list_terms($pdo), 'current_term' => current_term($pdo)]);
+    }
+    // POST /api/admin/terms/:id/close: freezes the term's academic records. Irreversible.
+    if ($method === 'POST' && preg_match('#^/api/admin/terms/(\d+)/close$#', $path, $m)) {
+        $st = $pdo->prepare('SELECT is_current, status FROM academic_terms WHERE term_id = ?');
+        $st->execute([(int)$m[1]]);
+        $t = $st->fetch() ?: json_error('Term not found', 404);
+        (int)$t['is_current'] === 1 && json_error('Make another term current before closing this one', 409);
+        if ($t['status'] !== 'closed') {
+            $pdo->prepare("UPDATE academic_terms SET status = 'closed' WHERE term_id = ?")->execute([(int)$m[1]]);
+            audit_admin_user_action($pdo, $adminId, null, 'term_closed', ['term_id' => (int)$m[1]]);
+        }
+        json_response(['terms' => list_terms($pdo), 'current_term' => current_term($pdo)]);
+    }
+
+    // ---- Accounts -----------------------------------------------------------------------------------
     if ($method === 'GET' && $path === '/api/admin/users') {
-        $stmt = $pdo->query('
-            SELECT user_id, first_name, middle_name, last_name, email, role, is_admin,
-                   student_number, year_level, section, program, institution_id, is_verified
-            FROM users
-            ORDER BY user_id DESC
-        ');
-        $users = array_map(function ($u) {
-            $u['is_admin'] = (bool)$u['is_admin'];
-            $u['is_verified'] = (bool)($u['is_verified'] ?? true);
-            $u['institution_id'] = (int)($u['institution_id'] ?? 1);
-            $u['program'] = $u['program'] ?? 'BSCS';
-            return $u;
-        }, $stmt->fetchAll());
-
-        json_response(['users' => $users]);
-        return true;
+        $rows = $pdo->query('SELECT u.*, ' . CURRENT_SECTION_COLUMNS . ' FROM users u ' . current_section_join('u') . ' ORDER BY u.user_id DESC')->fetchAll();
+        json_response(['users' => array_map('format_user_session', $rows)]);
     }
 
-    // POST /api/admin/users (Add user: professor or student)
+    // GET /api/admin/users/:id/records: a student's section in every term (history).
+    if ($method === 'GET' && preg_match('#^/api/admin/users/(\d+)/records$#', $path, $m)) {
+        $st = $pdo->prepare('SELECT r.record_id, t.term_id, t.school_year, t.semester, t.status AS term_status, s.section_id, s.name, s.year_level, p.code AS program_code
+                             FROM student_academic_records r JOIN academic_terms t ON t.term_id = r.term_id
+                             JOIN section_offerings o ON o.offering_id = r.offering_id JOIN sections s ON s.section_id = o.section_id
+                             JOIN programs p ON p.program_id = s.program_id WHERE r.student_id = ? ORDER BY t.school_year DESC, t.semester DESC');
+        $st->execute([(int)$m[1]]);
+        json_response(['records' => array_map(static fn ($r) => $r + ['label' => section_label($r['program_code'], $r['year_level'], $r['name'])], $st->fetchAll())]);
+    }
+
+    // POST /api/admin/users: create a professor, admin or student with a temporary password.
     if ($method === 'POST' && $path === '/api/admin/users') {
-        $body = read_json();
-        $firstName = trim($body['first_name'] ?? '');
-        $middleName = trim($body['middle_name'] ?? '') ?: null;
-        $lastName = trim($body['last_name'] ?? '');
-        $email = strtolower(trim($body['email'] ?? ''));
-        $password = (string)($body['password'] ?? '');
-        $role = in_array($body['role'] ?? '', ['student', 'professor'], true) ? $body['role'] : 'professor';
-        $isAdmin = !empty($body['is_admin']) ? 1 : 0;
-        if ($isAdmin && $role !== 'professor') {
-            json_error('Only professors can be administrators.');
+        $b = read_json();
+        $role = (string)($b['role'] ?? 'professor');
+        if (!in_array($role, ['admin', 'professor'], true)) {
+            json_error('Student accounts are created by professors through classroom rosters.', 403);
         }
-        $studentNumber = trim($body['student_number'] ?? '') ?: null;
-        $yearLevel = trim($body['year_level'] ?? '') ?: null;
-        $section = trim($body['section'] ?? '') ?: null;
-        $program = trim($body['program'] ?? '') ?: 'BSCS';
-        $validPrograms = ['BSCS', 'BSIT', 'ACT-AD', 'ACT-NT'];
-        if (!in_array($program, $validPrograms, true)) {
-            $program = 'BSCS';
+        $temporary = temporary_password();
+        try {
+            $pdo->beginTransaction();
+            $user = register_user([
+                'first_name' => $b['first_name'] ?? '', 'middle_name' => $b['middle_name'] ?? null, 'last_name' => $b['last_name'] ?? '',
+                'email' => $b['email'] ?? '', 'password' => $temporary, 'role' => $role, 'student_number' => $b['student_number'] ?? null,
+                'section_id' => $b['section_id'] ?? null, 'is_verified' => true, 'temporary' => true,
+            ], $pdo);
+            $pdo->commit();
+        } catch (InvalidArgumentException $e) {
+            $pdo->rollBack();
+            json_error($e->getMessage());
+        } catch (RuntimeException $e) {
+            $pdo->inTransaction() && $pdo->rollBack();
+            json_error('A user with this email address already exists', 409);
         }
-
-        if ($firstName === '' || $lastName === '' || $email === '' || $password === '') {
-            json_error('All fields (first name, last name, email, password) are required');
-        }
-
-        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            json_error('Invalid email address format');
-        }
-
-        if (strlen($password) < 8) {
-            json_error('Password must be at least 8 characters long');
-        }
-
-        $institutionId = institution_for_account($pdo, $email, $body['institution_id'] ?? null);
-        if ($institutionId === null) {
-            json_error('No registered school matches this email domain. Add the school first or choose one.');
-        }
-
-        $check = $pdo->prepare('SELECT user_id FROM users WHERE email = ? LIMIT 1');
-        $check->execute([$email]);
-        if ($check->fetch()) {
-            json_error('A user with this email address already exists');
-        }
-
-        $passwordHash = password_hash($password, PASSWORD_DEFAULT);
-        $stmt = $pdo->prepare('
-            INSERT INTO users (first_name, middle_name, last_name, email, password_hash, role, is_admin, student_number, year_level, section, program, institution_id, is_verified)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-        ');
-        $stmt->execute([$firstName, $middleName, $lastName, $email, $passwordHash, $role, $isAdmin, $studentNumber, $yearLevel, $section, $program, $institutionId]);
-        $newId = (int)$pdo->lastInsertId();
-
-        json_response([
-            'user' => [
-                'user_id'        => $newId,
-                'first_name'     => $firstName,
-                'middle_name'    => $middleName,
-                'last_name'      => $lastName,
-                'email'          => $email,
-                'role'           => $role,
-                'is_admin'       => (bool)$isAdmin,
-                'student_number' => $studentNumber,
-                'year_level'     => $yearLevel,
-                'section'        => $section,
-                'program'        => $program,
-                'institution_id' => $institutionId,
-                'is_verified'    => true,
-            ]
-        ], 201);
-        return true;
+        audit_admin_user_action($pdo, $adminId, $user['user_id'], 'user_created', ['email' => $user['email'], 'role' => $role]);
+        json_response(['user' => $user, 'temporary_password' => $temporary], 201);
     }
 
-    // PUT /api/admin/users/:id (Update user)
+    // PUT /api/admin/users/:id: administrator/professor profile details and role (only without history).
     if ($method === 'PUT' && preg_match('#^/api/admin/users/(\d+)$#', $path, $m)) {
-        $targetUserId = (int)$m[1];
-        $body = read_json();
-
-        $check = $pdo->prepare('SELECT * FROM users WHERE user_id = ? LIMIT 1');
-        $check->execute([$targetUserId]);
-        $user = $check->fetch();
-        if (!$user) {
-            json_error('User not found', 404);
+        $targetId = (int)$m[1];
+        $b = read_json();
+        $user = load_user($pdo, 'u.user_id = ?', [$targetId]) ?? json_error('User not found', 404);
+        if ($user['role'] === 'student' || (($b['role'] ?? $user['role']) === 'student')) {
+            json_error('Student profile and classroom membership are managed by professors.', 403);
         }
-
-        $firstName = trim($body['first_name'] ?? $user['first_name']);
-        $middleName = isset($body['middle_name']) ? (trim($body['middle_name']) ?: null) : $user['middle_name'];
-        $lastName = trim($body['last_name'] ?? $user['last_name']);
-        $email = strtolower(trim($body['email'] ?? $user['email']));
-        $role = in_array($body['role'] ?? '', ['student', 'professor'], true) ? $body['role'] : $user['role'];
-        $isAdmin = isset($body['is_admin']) ? (!empty($body['is_admin']) ? 1 : 0) : (int)$user['is_admin'];
-        $studentNumber = isset($body['student_number']) ? (trim($body['student_number']) ?: null) : $user['student_number'];
-        $yearLevel = isset($body['year_level']) ? (trim($body['year_level']) ?: null) : $user['year_level'];
-        $section = isset($body['section']) ? (trim($body['section']) ?: null) : $user['section'];
-        $program = trim($body['program'] ?? $user['program'] ?? 'BSCS');
-        $institutionId = institution_for_account($pdo, $email, $body['institution_id'] ?? $user['institution_id']);
-        if ($institutionId === null) {
-            json_error('No registered school matches this email domain. Add the school first or choose one.');
+        $first = array_key_exists('first_name', $b) ? trim((string)$b['first_name']) : $user['first_name'];
+        $middle = array_key_exists('middle_name', $b) ? (trim((string)$b['middle_name']) ?: null) : $user['middle_name'];
+        $last = array_key_exists('last_name', $b) ? trim((string)$b['last_name']) : $user['last_name'];
+        $email = array_key_exists('email', $b) ? strtolower(trim((string)$b['email'])) : $user['email'];
+        $role = array_key_exists('role', $b) ? (string)$b['role'] : $user['role'];
+        if ($first === '' || $last === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || !in_array($role, ['admin', 'professor'], true)
+            || mb_strlen($first) > 60 || mb_strlen($last) > 60 || mb_strlen((string)$middle) > 60) {
+            json_error('First name, last name (up to 60 characters), a valid email and a valid role are required');
         }
-        $isVerified = isset($body['is_verified']) ? (!empty($body['is_verified']) ? 1 : 0) : (int)$user['is_verified'];
-
-        $validPrograms = ['BSCS', 'BSIT', 'ACT-AD', 'ACT-NT'];
-        if (!in_array($program, $validPrograms, true)) {
-            $program = 'BSCS';
-        }
-
-        if ($isAdmin && $role !== 'professor') {
-            json_error('Only professors can be administrators.');
-        }
-        if ($targetUserId === (int)$admin['user_id'] && !$isAdmin) {
+        if ($targetId === $adminId && $role !== 'admin') {
             json_error('You cannot remove your own administrator access.');
         }
-
-        $upd = $pdo->prepare('
-            UPDATE users SET
-                first_name = ?, middle_name = ?, last_name = ?, email = ?, role = ?, is_admin = ?,
-                student_number = ?, year_level = ?, section = ?, program = ?, institution_id = ?, is_verified = ?
-            WHERE user_id = ?
-        ');
-        $upd->execute([$firstName, $middleName, $lastName, $email, $role, $isAdmin, $studentNumber, $yearLevel, $section, $program, $institutionId, $isVerified, $targetUserId]);
-
-        json_response([
-            'user' => [
-                'user_id'        => $targetUserId,
-                'first_name'     => $firstName,
-                'middle_name'    => $middleName,
-                'last_name'      => $lastName,
-                'email'          => $email,
-                'role'           => $role,
-                'is_admin'       => (bool)$isAdmin,
-                'student_number' => $studentNumber,
-                'year_level'     => $yearLevel,
-                'section'        => $section,
-                'program'        => $program,
-                'institution_id' => $institutionId,
-                'is_verified'    => (bool)$isVerified,
-            ]
-        ]);
-        return true;
-    }
-
-    // PHASE 2: POST /api/admin/users/import (Bulk CSV/JSON Import)
-    if ($method === 'POST' && $path === '/api/admin/users/import') {
-        $body = read_json();
-        $userList = $body['users'] ?? null;
-
-        if (!is_array($userList) || count($userList) === 0) {
-            json_error('Payload must contain a non-empty "users" array');
-        }
-
-        $imported = [];
-        $skipped = [];
-        $validPrograms = ['BSCS', 'BSIT', 'ACT-AD', 'ACT-NT'];
-
-        $pdo->beginTransaction();
         try {
-            foreach (array_values($userList) as $row => $u) {
-                $firstName = trim($u['first_name'] ?? '');
-                $lastName = trim($u['last_name'] ?? '');
-                $middleName = trim($u['middle_name'] ?? '') ?: null;
-                $studentNumber = strtoupper(trim($u['student_number'] ?? '')) ?: null;
-                $email = strtolower(trim($u['email'] ?? ''));
-                $role = in_array($u['role'] ?? '', ['student', 'professor'], true) ? $u['role'] : 'student';
-                $program = trim($u['program'] ?? '') ?: 'BSCS';
-                if (!in_array($program, $validPrograms, true)) {
-                    $program = 'BSCS';
-                }
-                $yearLevel = trim($u['year_level'] ?? '') ?: '1st Year';
-                $section = trim($u['section'] ?? '') ?: 'BSCS 1A';
-                $password = (string)($u['password'] ?? '');
-                $institutionId = institution_for_account($pdo, $email, $u['institution_id'] ?? null);
-
-                if ($firstName === '' || $lastName === '' || $email === '' || $institutionId === null) {
-                    $skipped[] = ['row' => $row + 1, 'email' => $email, 'reason' => $institutionId === null && $email !== ''
-                        ? 'No school uses this email domain' : 'Name or email is missing'];
-                    continue;
-                }
-                if ($password !== '' && strlen($password) < 8) {
-                    $skipped[] = ['row' => $row + 1, 'email' => $email, 'reason' => 'Password is shorter than 8 characters'];
-                    continue;
-                }
-                $temporary = null;
-
-                // Upsert user (marking is_verified = 1 for lab readiness)
-                $chk = $pdo->prepare('SELECT user_id FROM users WHERE email = ? LIMIT 1');
-                $chk->execute([$email]);
-                $existing = $chk->fetch();
-
-                if ($existing) {
-                    // Columns missing from the file keep what the account already has, the password included.
-                    $given = static fn (string $key, mixed $value) => trim((string)($u[$key] ?? '')) !== '' ? $value : null;
-                    $passwordHash = $password !== '' ? password_hash($password, PASSWORD_DEFAULT) : null;
-                    $uid = (int)$existing['user_id'];
-                    $upd = $pdo->prepare('
-                        UPDATE users SET
-                            first_name = ?, middle_name = COALESCE(?, middle_name), last_name = ?,
-                            password_hash = COALESCE(?, password_hash), role = COALESCE(?, role),
-                            student_number = COALESCE(?, student_number), year_level = COALESCE(?, year_level),
-                            section = COALESCE(?, section), program = COALESCE(?, program),
-                            institution_id = ?, is_verified = 1
-                        WHERE user_id = ?
-                    ');
-                    $upd->execute([
-                        $firstName, $middleName, $lastName, $passwordHash, $given('role', $role), $studentNumber,
-                        $given('year_level', $yearLevel), $given('section', $section), $given('program', $program), $institutionId, $uid,
-                    ]);
-                } else {
-                    if ($password === '') {
-                        $password = $temporary = bin2hex(random_bytes(5));
-                    }
-                    $passwordHash = password_hash($password, PASSWORD_DEFAULT);
-                    $ins = $pdo->prepare('
-                        INSERT INTO users (first_name, middle_name, last_name, email, password_hash, role, is_admin, student_number, year_level, section, program, institution_id, is_verified)
-                        VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 1)
-                    ');
-                    $ins->execute([$firstName, $middleName, $lastName, $email, $passwordHash, $role, $studentNumber, $yearLevel, $section, $program, $institutionId]);
-                    $uid = (int)$pdo->lastInsertId();
-                }
-
-                $imported[] = [
-                    'user_id'        => $uid,
-                    'first_name'     => $firstName,
-                    'middle_name'    => $middleName,
-                    'last_name'      => $lastName,
-                    'email'          => $email,
-                    'role'           => $role,
-                    'student_number' => $studentNumber,
-                    'program'        => $program,
-                    'year_level'     => $yearLevel,
-                    'section'        => $section,
-                    'institution_id' => $institutionId,
-                    'is_verified'    => true,
-                    'temporary_password' => $temporary, // shown once, only for new accounts without a password
-                ];
-            }
-
-            // Log admin audit event
-            $auditStmt = $pdo->prepare('
-                INSERT INTO admin_audit_logs (admin_id, action, details)
-                VALUES (?, "bulk_user_import", ?)
-            ');
-            $auditStmt->execute([
-                (int)$admin['user_id'],
-                json_encode(['imported_count' => count($imported)], JSON_UNESCAPED_SLASHES)
-            ]);
-
+            $pdo->beginTransaction();
+            $pdo->prepare('UPDATE users SET first_name = ?, middle_name = ?, last_name = ?, email = ?, role = ? WHERE user_id = ?')
+                ->execute([$first, $middle, $last, $email, $role, $targetId]);
             $pdo->commit();
-
-            json_response([
-                'imported' => count($imported),
-                'skipped'  => $skipped,
-                'users'    => $imported,
-            ], 201);
-            return true;
-        } catch (Throwable $e) {
+        } catch (InvalidArgumentException $e) {
             $pdo->rollBack();
-            error_log((string)$e);
-            json_error('Nothing was imported. Check the file for duplicate Student IDs or invalid values.', 500);
-        }
-    }
-
-    // POST /api/admin/users/:id/verify (Offline Lab 1-click verification override)
-    if ($method === 'POST' && preg_match('#^/api/admin/users/(\d+)/verify$#', $path, $m)) {
-        $targetUserId = (int)$m[1];
-        $upd = $pdo->prepare('
-            UPDATE users
-            SET is_verified = 1, otp_code = NULL, otp_purpose = NULL, otp_expires_at = NULL,
-                failed_login_attempts = 0, locked_until = NULL
-            WHERE user_id = ?
-        ');
-        $upd->execute([$targetUserId]);
-        json_response(['success' => true]);
-        return true;
-    }
-
-    // POST /api/admin/users/:id/reset-password
-    if ($method === 'POST' && preg_match('#^/api/admin/users/(\d+)/reset-password$#', $path, $m)) {
-        $targetUserId = (int)$m[1];
-        $body = read_json();
-        $newPassword = (string)($body['password'] ?? '');
-
-        if (strlen($newPassword) < 8) {
-            json_error('Password must be at least 8 characters long');
-        }
-
-        $check = $pdo->prepare('SELECT user_id FROM users WHERE user_id = ? LIMIT 1');
-        $check->execute([$targetUserId]);
-        if (!$check->fetch()) {
-            json_error('User not found', 404);
-        }
-
-        $hash = password_hash($newPassword, PASSWORD_DEFAULT);
-        $upd = $pdo->prepare('UPDATE users SET password_hash = ?, is_verified = 1, failed_login_attempts = 0, locked_until = NULL WHERE user_id = ?');
-        $upd->execute([$hash, $targetUserId]);
-
-        json_response(['success' => true]);
-        return true;
-    }
-
-    // DELETE /api/admin/users/:id
-    if ($method === 'DELETE' && preg_match('#^/api/admin/users/(\d+)$#', $path, $m)) {
-        $targetUserId = (int)$m[1];
-
-        if ($targetUserId === (int)$admin['user_id']) {
-            json_error('You cannot delete your own account', 400);
-        }
-
-        $check = $pdo->prepare('SELECT user_id FROM users WHERE user_id = ? LIMIT 1');
-        $check->execute([$targetUserId]);
-        if (!$check->fetch()) {
-            json_error('User not found', 404);
-        }
-
-        try {
-            $pdo->prepare('DELETE FROM users WHERE user_id = ?')->execute([$targetUserId]);
+            json_error($e->getMessage());
         } catch (PDOException $e) {
-            if ($e->getCode() !== '23000') {
-                throw $e;
+            $pdo->rollBack();
+            if ((int)($e->errorInfo[1] ?? 0) === 1062) {
+                json_error('Email address is already used by another account', 409);
             }
-            json_error('This account has classes or submitted work, so it cannot be deleted. Those records are kept.', 409);
+            if (is_integrity_refusal($e)) {
+                json_error('This account owns classes, enrollments or submissions, so its role cannot change. Create a separate account instead.', 409);
+            }
+            throw $e;
         }
-
-        json_response(['success' => true]);
-        return true;
+        $changes = [];
+        foreach (['first_name' => $first, 'middle_name' => $middle, 'last_name' => $last, 'email' => $email, 'role' => $role] as $k => $v) {
+            if ($user[$k] !== $v) {
+                $changes[$k] = ['from' => $user[$k], 'to' => $v];
+            }
+        }
+        audit_admin_user_action($pdo, $adminId, $targetId, 'user_updated', $changes);
+        json_response(['user' => format_user_session(load_user($pdo, 'u.user_id = ?', [$targetId]))]);
     }
 
-    return false;
+    // POST /api/admin/users/import: { users: [{first_name, last_name, email, role?, student_number?, section_id?}] }
+    if ($method === 'POST' && $path === '/api/admin/users/import') {
+        $rows = read_json()['users'] ?? null;
+        if (!is_array($rows) || $rows === [] || count($rows) > 1000) {
+            json_error('Send between 1 and 1000 rows in "users"');
+        }
+        $result = import_accounts($pdo, $rows, ['professor', 'admin']);
+        audit_admin_user_action($pdo, $adminId, null, 'bulk_user_import', ['created' => count($result['created']), 'skipped' => count($result['skipped'])]);
+        json_response($result, 201);
+    }
+
+    // POST /api/admin/users/:id/status { status: active|inactive }
+    if ($method === 'POST' && preg_match('#^/api/admin/users/(\d+)/status$#', $path, $m)) {
+        $targetId = (int)$m[1];
+        $new = read_json()['status'] ?? '';
+        if (!in_array($new, ['active', 'inactive'], true)) {
+            json_error('Status must be either active or inactive.');
+        }
+        if ($targetId === $adminId && $new === 'inactive') {
+            json_error('You cannot deactivate your own administrator account.', 400);
+        }
+        $st = $pdo->prepare('SELECT email, status, role FROM users WHERE user_id = ?');
+        $st->execute([$targetId]);
+        $target = $st->fetch() ?: json_error('User not found', 404);
+        if ($target['status'] !== $new) {
+            $pdo->prepare('UPDATE users SET status = ? WHERE user_id = ?')->execute([$new, $targetId]);
+            audit_admin_user_action($pdo, $adminId, $targetId, $new === 'inactive' ? 'user_deactivated' : 'user_reactivated',
+                ['email' => $target['email'], 'previous_status' => $target['status'], 'new_status' => $new]);
+        }
+        json_response(['success' => true, 'user_id' => $targetId, 'status' => $new, 'changed' => $target['status'] !== $new]);
+    }
+
+    // POST /api/admin/users/:id/reset-password: issues a temporary password that must be changed at sign-in.
+    if ($method === 'POST' && preg_match('#^/api/admin/users/(\d+)/reset-password$#', $path, $m)) {
+        $targetId = (int)$m[1];
+        $temporary = temporary_password();
+        $upd = $pdo->prepare('UPDATE users SET password_hash = ?, must_change_password = 1, failed_login_attempts = 0, locked_until = NULL WHERE user_id = ?');
+        $upd->execute([password_hash($temporary, PASSWORD_DEFAULT), $targetId]);
+        $upd->rowCount() || json_error('User not found', 404);
+        audit_admin_user_action($pdo, $adminId, $targetId, 'user_password_reset');
+        json_response(['success' => true, 'temporary_password' => $temporary]);
+    }
+
+    // DELETE /api/admin/users/:id: only accounts without classes, enrollments or submissions.
+    if ($method === 'DELETE' && preg_match('#^/api/admin/users/(\d+)$#', $path, $m)) {
+        $targetId = (int)$m[1];
+        if ($targetId === $adminId) {
+            json_error('You cannot delete your own account.');
+        }
+        $st = $pdo->prepare('SELECT email, role FROM users WHERE user_id = ?');
+        $st->execute([$targetId]);
+        $target = $st->fetch() ?: json_error('User not found', 404);
+        if ($target['role'] === 'student') {
+            json_error('Student accounts cannot be deleted here. Professors remove students from their classrooms.', 403);
+        }
+        try {
+            $pdo->beginTransaction();
+            // Records of open terms go with the account; closed-term records keep it (trigger refuses).
+            $pdo->prepare('DELETE FROM student_academic_records WHERE student_id = ?')->execute([$targetId]);
+            $pdo->prepare("DELETE FROM enrollments WHERE student_id = ? AND status IN ('pending','rejected')")->execute([$targetId]);
+            $pdo->prepare('DELETE FROM users WHERE user_id = ?')->execute([$targetId]);
+            audit_admin_user_action($pdo, $adminId, $targetId, 'user_deleted', ['email' => $target['email'], 'role' => $target['role']]);
+            $pdo->commit();
+        } catch (PDOException $e) {
+            $pdo->rollBack();
+            if (is_integrity_refusal($e)) {
+                json_error('This account has class, submission or academic history. Deactivate it instead.', 409);
+            }
+            throw $e;
+        }
+        json_response(['success' => true]);
+    }
+
+    json_error('Not found', 404);
 }

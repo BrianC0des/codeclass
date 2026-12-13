@@ -5,14 +5,15 @@ export const list = (x, key) => (Array.isArray(x) ? x : x?.[key] || []);
 export const isArchived = (r) => Number(r?.is_archived) === 1;
 
 // Search box plus a term filter that only appears once there is more than one term to choose from.
-export function ClassList({ rooms, empty, renderSide, onOpen, describe }) {
+export function ClassList({ rooms, empty, renderSide, onOpen, describe, headerStyleFor }) {
   const [query, setQuery] = useState('');
   const [term, setTerm] = useState('');
-  const termOf = (r) => [r.semester, r.school_year].filter(Boolean).join(', ');
+  const termOf = (r) => [r.term?.semester || r.semester, r.term?.school_year || r.school_year].filter(Boolean).join(', ');
+  const sectionOf = (r) => r.section?.label || r.section || '';
   const terms = [...new Set(rooms.map(termOf).filter(Boolean))];
   const q = query.trim().toLowerCase();
   const shown = rooms.filter((r) => (!term || termOf(r) === term)
-    && (!q || [r.name, r.subject_code, r.professor_name, r.section].some((v) => (v || '').toLowerCase().includes(q))));
+    && (!q || [r.name, r.subject_code, r.professor_name, sectionOf(r)].some((v) => String(v || '').toLowerCase().includes(q))));
 
   if (rooms.length === 0) return <div className="panel">{empty}</div>;
   return (
@@ -28,19 +29,17 @@ export function ClassList({ rooms, empty, renderSide, onOpen, describe }) {
           )}
         </div>
       )}
-      <ul className="panel list">
+      <ul className="class-grid">
         {shown.map((r) => (
-          <li key={r.room_id}>
-            <div className="list-row">
-              <div className="grow">
-                <button type="button" className="title" onClick={() => onOpen(r)}>{r.name}</button>
-                <small>{describe(r)}</small>
-              </div>
-              <div className="side">{renderSide(r)}</div>
+          <li className="class-card" key={r.room_id}>
+            <div className="class-card-header" style={headerStyleFor?.(r) ? { background: headerStyleFor(r) } : undefined}>
+              <button type="button" className="title" onClick={() => onOpen(r)}>{r.name}</button>
+              <small>{describe(r)}</small>
             </div>
+            <div className="class-card-actions">{renderSide(r)}</div>
           </li>
         ))}
-        {shown.length === 0 && <li><Empty title="No class matches">Try another search.</Empty></li>}
+        {shown.length === 0 && <li className="panel class-grid-empty"><Empty title="No class matches">Try another search.</Empty></li>}
       </ul>
     </>
   );

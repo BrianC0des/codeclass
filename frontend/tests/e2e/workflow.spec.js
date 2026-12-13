@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { signIn, shot } from './helpers.js';
+import { call, signIn, shot } from './helpers.js';
 
 test('a professor posts a challenge, a student solves it, the professor grades it', async ({ browser }, info) => {
   test.skip(info.project.name !== 'chromium-desktop', 'The full workflow runs once, on desktop.');
@@ -14,10 +14,13 @@ test('a professor posts a challenge, a student solves it, the professor grades i
   await prof.getByRole('button', { name: 'Create a class' }).click();
   await prof.getByLabel('Class name').fill('Data Structures');
   await prof.getByLabel('Subject code').fill('CS 121');
-  await prof.getByRole('textbox', { name: 'Section' }).fill('BSCS 2A');
+  await prof.getByLabel('Section').selectOption('1');
+  await prof.getByLabel('Academic term').selectOption('2');
   await prof.getByRole('button', { name: 'Create class', exact: true }).click();
   await expect(prof.getByRole('heading', { level: 1, name: 'Data Structures' })).toBeVisible();
   const code = (await prof.locator('.join-code').innerText()).trim();
+  const { body: roomList } = await call(prof, 'GET', '/rooms');
+  const roomId = roomList.rooms.find((item) => item.join_code === code).room_id;
 
   // Challenge
   await prof.getByRole('button', { name: 'New challenge' }).click();
@@ -58,6 +61,11 @@ test('a professor posts a challenge, a student solves it, the professor grades i
   await student.getByLabel('Class code').fill(code.toLowerCase());
   await student.getByRole('button', { name: 'Join class', exact: true }).click();
   await expect(student.getByRole('heading', { level: 1, name: 'Data Structures' })).toBeVisible();
+  await expect(student.getByText('Request pending')).toBeVisible();
+  const { body: requests } = await call(prof, 'GET', `/rooms/${roomId}/enrollments?status=pending`);
+  await call(prof, 'POST', `/rooms/${roomId}/enrollments/${requests.enrollments[0].enrollment_id}`, { action: 'approve' });
+  await student.reload();
+  await student.goto(`/#/class/${roomId}`);
   await student.getByRole('button', { name: /^Announcements/ }).click();
   await expect(student.getByText('Bring your ID on Friday.')).toBeVisible();
   await student.getByRole('button', { name: /^Challenges/ }).click();
@@ -102,7 +110,7 @@ test('a professor posts a challenge, a student solves it, the professor grades i
   await student.reload();
   await expect(editor).toContainText('len(g)');
 
-  await student.getByRole('button', { name: 'Use dark colours' }).click();
+  await expect(student.locator('html')).toHaveAttribute('data-theme', 'dark');
   await student.getByRole('tab', { name: 'Grading' }).click();
   await shot(student, info, 'workspace-dark');
 
@@ -120,7 +128,7 @@ test('a professor posts a challenge, a student solves it, the professor grades i
   await expect(prof.getByRole('button', { name: 'Save grade' })).toBeDisabled();
   await prof.getByRole('button', { name: 'Show program output' }).click();
   await prof.getByRole('button', { name: /Works but roundabout/ }).click();
-  await prof.getByRole('button', { name: /Clear$/ }).click();
+  await prof.getByRole('button', { name: /^Clear/ }).click();
   await prof.getByLabel('Feedback').fill('Good. Check for an empty list of grades.');
   await expect(prof.locator('.score-total strong')).toHaveText('90');
   await shot(prof, info, 'review');
@@ -145,15 +153,20 @@ test('a professor posts a challenge, a student solves it, the professor grades i
   expect(errors).toEqual([]);
 });
 
-test('a student from another school cannot join', async ({ browser }, info) => {
+test('a student cannot access class content before approval', async ({ browser }, info) => {
   test.skip(info.project.name !== 'chromium-desktop', 'Runs once.');
   const prof = await (await browser.newContext()).newPage();
   await signIn(prof, 'prof@wmsu.edu.ph');
-  const { body } = await prof.evaluate(async () => ({ body: await (await fetch('/api/rooms', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Closed class', section: 'BSCS 2A' }) })).json() }));
-  const other = await (await browser.newContext()).newPage();
-  await signIn(other, 'student@msu.edu.ph');
-  await other.getByRole('button', { name: 'Join a class' }).click();
-  await other.getByLabel('Class code').fill(body.room.join_code);
-  await other.getByRole('button', { name: 'Join class', exact: true }).click();
-  await expect(other.getByRole('alert')).toBeVisible();
+  const { body: made } = await call(prof, 'POST', '/rooms', { name: 'Approval gate', subject_code: 'CS 199', section_id: 1, term_id: 2 });
+  const roomId = made.room.room_id;
+  const student = await (await browser.newContext()).newPage();
+  await signIn(student, 'student3@wmsu.edu.ph');
+  await student.getByRole('button', { name: 'Join a class' }).click();
+  await student.getByLabel('Class code').fill(made.room.join_code);
+  await student.getByRole('button', { name: 'Join class', exact: true }).click();
+  await expect(student.getByText('Request pending')).toBeVisible();
+  const { body: detail } = await call(student, 'GET', `/rooms/${roomId}`);
+  expect(detail.enrollment_status).toBe('pending');
+  expect(detail.challenges).toEqual([]);
+  expect(detail.posts).toEqual([]);
 });

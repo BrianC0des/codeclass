@@ -44,7 +44,7 @@ export default defineConfig({
   webServer: {
     command: 'php ../scripts/setup_test_db.php && php -S 127.0.0.1:8098 -t ../public ../public/index.php',
     url: 'http://127.0.0.1:8098/api/health',
-    env: { CODEROOM_DB_NAME: 'coderoom_test', PHP_CLI_SERVER_WORKERS: '6' },
+    env: { CODEROOM_DB_NAME: 'coderoom_test', PHP_CLI_SERVER_WORKERS: '1' },
     reuseExistingServer: false,
     stderr: 'ignore',
     timeout: 60000,

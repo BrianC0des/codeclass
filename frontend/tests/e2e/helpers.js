@@ -8,10 +8,10 @@ export const shot = async (page, info, name) => {
 
 export async function signIn(page, email) {
   await page.goto('/#signin');
-  await page.getByLabel('School email').fill(email);
+  await page.getByLabel('School email or Student ID').fill(email);
   await page.locator('input[autocomplete="current-password"]').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in', exact: true }).last().click();
-  await expect(page.getByRole('heading', { level: 1, name: /Classes|Overview/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /Classes|Overview|Administrator overview/ })).toBeVisible();
 }
 
 // Calls the API with the page's own session.

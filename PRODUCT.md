@@ -1,32 +1,40 @@
-# Product
+# CodeRoom Product Contract
 
-<!-- impeccable:product-schema 1 -->
+## Product
 
-## Platform
+CodeRoom is an offline-first university CS/IT classroom, coding-lab, and assessment platform. It runs on a school's local PHP + MySQL + Docker server and is designed for campus labs where reliable LAN access matters more than cloud integrations.
 
-web
+## Users and jobs
 
-## Users
+- **Students:** Join institution-approved classes, read programming problems, write C++/Python/Java, run interactive programs with stdin/stdout, test against sample/custom cases, save drafts, and submit work.
+- **Professors:** Create classes and challenges, define visible/hidden test cases and grading rubrics, monitor student activity, review submissions, provide feedback, and export grades.
+- **School administrators / lab custodians:** Manage institutions, accounts, classes, imports, and the local server's operational setup.
 
-1. **CS/IT Students (Freshman–Senior):** Write, dry-run, and submit C++, Python, and Java lab exercises and timed practical exams on campus lab PCs or personal laptops. Need clear problem specs, stdin/stdout testing, plain-English compiler hints, and reliable draft autosave.
-2. **Professors / Instructors:** Manage multi-section rooms (BSCS, BSIT, ACT-AD, ACT-NT), author challenges with visible/hidden test cases and 100-pt rubrics, monitor live lab progress, batch-approve 100% passes, and export registrar-ready CSV grades.
-3. **Lab Custodians / Department Admins:** Operate the local LAN server (`offline_mode`), manage faculty/student accounts, import registrar rosters via CSV and manage schools and their plans.
+## Product priorities
 
-## Product Purpose
+1. Correct institution and role boundaries; never silently move an account between schools.
+2. Reliable offline/LAN operation without cloud-only dependencies.
+3. A dependable coding workflow: clear problem statement, editor, interactive terminal, test results, autosave, and submission state.
+4. Transparent grading: distinguish automatic test results from professor rubric assessment.
+5. Fast, understandable classroom workflows for students and professors.
 
-CodeRoom is an offline-first university computer science laboratory auto-grader and classroom manager. Success means a 45-seat lab runs timed C++/Python/Java practical exams over local LAN with zero internet dependency, instant Docker-sandboxed grading, and minimal professor grading overhead.
+## UX and visual direction
 
-## Positioning
+- Preserve the current staging layout and its restrained, information-first visual language.
+- Keep the crimson identity accent (`--brand`) for orientation and active location; use ink for primary actions. Semantic green, amber, and red communicate status only and must be paired with text.
+- Use bundled IBM Plex Sans and IBM Plex Mono. Keep the interface compact enough for long lab sessions without making text cramped.
+- Use cards only when grouping related information or actions. Prefer lists for collections and tables for comparing people or results.
+- Add visual hierarchy through spacing, typography, subtle surface separation, and consistent states—not decorative gradients, glass effects, fake metrics, or repetitive card grids.
+- Keep the coding workspace task-focused and preserve its split problem/editor/terminal workflow.
 
-Unlike cloud-only competitive coding platforms or commercial SaaS LMS clones, CodeRoom runs 100% self-contained on a local PHP + MySQL + Docker LAN server (zero external CDNs; fonts are bundled), supports hybrid test-case + criterion-rubric grading, and includes beginner-friendly compiler hints.
+## Technical and deployment constraints
 
-## Surfaces & Entry
+- Production must work on a local LAN without external CDNs, remote fonts, or cloud-only services.
+- Preserve the existing PHP API, MySQL schema, Docker sandbox, role permissions, and offline-switch behavior unless a change is explicitly required and tested.
+- Do not introduce SaaS checkout, fake subscription controls, placeholder data, or demo credentials into production.
+- Keep secrets, local credentials, generated test artifacts, and machine-specific configuration out of commits.
+- Responsive behavior must remain usable on desktop lab monitors, tablets, and narrow mobile screens.
 
-- **Unauthenticated Entry:** Public Landing page (`Landing.jsx`) explaining the CS Lab platform, with modal Sign In / 2-step Student Sign Up / OTP Verification (`Auth.jsx`).
-- **Authenticated Workspaces:** Role-scoped SPA (`Student`, `Professor`, `Admin`) behind lazy-loaded routes with a collapsible sidebar and a URL for every screen.
+## Guidance for AI coding agents
 
-## Constraints & Commitments
-
-- **Zero External Assets:** No external CDNs, Google Fonts, or cloud-only dependencies in production builds (`public/dist/`).
-- **Primary Viewport:** Desktop/laptop lab monitors (`1280px+`) first, with functional responsive support for smaller viewports.
-- **No Commercial SaaS Theater:** No checkout or licence-activation flows. Plan, student limit and status are fields on the school.
+Before changing code, inspect the current implementation and trace the affected user flow. Prefer small, coherent changes over broad rewrites. Reuse existing components, CSS tokens, APIs, and permission checks. Do not assume a feature is missing without searching the codebase. Preserve working behavior and database compatibility. Add or update tests for behavior changes, run the relevant checks, inspect the final diff, and report any environment-specific verification that could not be performed.

@@ -6,22 +6,18 @@ require_once __DIR__ . '/response.php';
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/rubrics.php';
 
-/** True when a challenge is assigned to this student's section. */
-function section_matches(?string $target, ?string $section): bool
-{
-    $norm = static fn (?string $s) => strtoupper((string)preg_replace('/\s+/', ' ', trim((string)$s)));
-    $target = $norm($target);
-    return $target === '' || $target === 'ALL' || $target === $norm($section);
-}
-
+/** Only the professor who owns a classroom manages it. Admins never manage classroom content. */
 function is_room_manager(array $user, array $room): bool
 {
-    // Never across schools. Inside their own school, administrators can manage any room.
-    if ((int)$room['institution_id'] !== (int)$user['institution_id']) {
-        return false;
-    }
-    return !empty($user['is_admin'])
-        || ($user['role'] === 'professor' && (int)$room['created_by'] === (int)$user['user_id']);
+    return $user['role'] === 'professor' && (int)$room['professor_id'] === (int)$user['user_id'];
+}
+
+/** True when the student has an active (approved) enrollment in the classroom. */
+function is_active_member(PDO $pdo, int $roomId, int $studentId): bool
+{
+    $st = $pdo->prepare("SELECT 1 FROM enrollments WHERE room_id = ? AND student_id = ? AND status = 'active'");
+    $st->execute([$roomId, $studentId]);
+    return (bool)$st->fetchColumn();
 }
 
 /**
@@ -31,7 +27,7 @@ function is_room_manager(array $user, array $room): bool
 function challenge_for_user(PDO $pdo, array $user, int $challengeId): array
 {
     $stmt = $pdo->prepare('
-        SELECT c.*, r.created_by, r.institution_id, r.is_archived, r.name AS room_name
+        SELECT c.*, r.professor_id, r.is_archived, r.name AS room_name
         FROM challenges c JOIN rooms r ON r.room_id = c.room_id
         WHERE c.challenge_id = ?
     ');
@@ -42,20 +38,17 @@ function challenge_for_user(PDO $pdo, array $user, int $challengeId): array
     }
     $c['locked'] = false;
 
-    if ($user['role'] !== 'student') {
+    if ($user['role'] === 'professor') {
         if (!is_room_manager($user, $c)) {
             json_error('Forbidden. You do not manage this challenge.', 403);
         }
-    } else {
-        $enr = $pdo->prepare('SELECT 1 FROM enrollments WHERE room_id = ? AND student_id = ?');
-        $enr->execute([$c['room_id'], $user['user_id']]);
-        if (!$enr->fetchColumn() || (int)$c['institution_id'] !== (int)$user['institution_id']) {
-            json_error('Join this class to open its challenges.', 403);
-        }
-        if (!section_matches($c['target_section'], $user['section'])) {
-            json_error('This challenge is not assigned to your section.', 403);
+    } elseif ($user['role'] === 'student') {
+        if (!is_active_member($pdo, (int)$c['room_id'], (int)$user['user_id'])) {
+            json_error('Your enrollment in this class must be approved before you can open its challenges.', 403);
         }
         $c['locked'] = $c['starts_at'] !== null && strtotime($c['starts_at']) > time();
+    } else {
+        json_error('Forbidden. Administrators do not access classroom content.', 403);
     }
     $c['rubrics'] = rubric_decode($c['rubrics_json']);
     unset($c['rubrics_json']);

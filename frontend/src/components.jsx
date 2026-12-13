@@ -12,6 +12,7 @@ import {
   Award,
   BookOpen,
   Check,
+  Copy,
   X,
   AlertTriangle,
   Menu,
@@ -46,10 +47,10 @@ import {
   Activity,
   ArrowLeft,
   Square,
-  Sun,
-  Moon,
   Pencil,
   Trash2,
+  Sun,
+  Moon,
 } from 'lucide-react';
 
 // A screen with unsaved work sets `message`; navigation asks before leaving while it is set.
@@ -107,6 +108,7 @@ const LUCIDE_ICONS = {
   award: Award,
   book: BookOpen,
   check: Check,
+  copy: Copy,
   x: X,
   warning: AlertTriangle,
   menu: Menu,
@@ -142,10 +144,10 @@ const LUCIDE_ICONS = {
   activity: Activity,
   back: ArrowLeft,
   stop: Square,
-  sun: Sun,
-  moon: Moon,
   edit: Pencil,
   trash: Trash2,
+  sun: Sun,
+  moon: Moon,
 };
 
 export function Icon({ name, size = 18 }) {
@@ -190,7 +192,6 @@ export function PasswordInput({
         type="button"
         className="password-toggle-btn"
         onClick={() => setVisible(!visible)}
-        tabIndex={-1}
         title={visible ? 'Hide password' : 'Show password'}
         aria-label={visible ? 'Hide password' : 'Show password'}
       >
@@ -248,10 +249,36 @@ export function Field({ label, hint, error, optional, children }) {
 }
 
 export function Modal({ title, subtitle, onClose, children, wide }) {
+  const dialogRef = useRef(null);
   useEffect(() => {
-    const onKey = (e) => e.key === 'Escape' && onClose();
+    const previous = document.activeElement;
+    const dialog = dialogRef.current;
+    const focusable = () => [...dialog.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])')];
+    if (!dialog.contains(document.activeElement)) focusable()[0]?.focus();
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+      if (e.key === 'Tab') {
+        const items = focusable();
+        if (!items.length) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if (previous instanceof HTMLElement) previous.focus();
+    };
   }, [onClose]);
   return (
     <div
@@ -259,9 +286,11 @@ export function Modal({ title, subtitle, onClose, children, wide }) {
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
+        ref={dialogRef}
         className={`modal${wide ? ' wide' : ''}`}
         role="dialog"
         aria-modal="true"
+        aria-label={title}
       >
         <div className="modal-head">
           <div>
@@ -435,11 +464,11 @@ export function Paginated({ items, pageSize = 10, children }) {
   );
 }
 
-export function PageHead({ title, subtitle, children }) {
+export function PageHead({ title, titleId, subtitle, children }) {
   return (
     <div className="page-head">
       <div>
-        <h1>{title}</h1>
+        <h1 id={titleId}>{title}</h1>
         {subtitle && <p className="page-description">{subtitle}</p>}
       </div>
       {children && <div className="page-head-actions">{children}</div>}
@@ -513,7 +542,7 @@ export function RowMenu({ items = [], icon = 'dots', className = '' }) {
         aria-expanded={open}
         title="More actions"
       >
-        <Icon name={icon} size={18} />
+        <Icon name={icon} size={20} />
       </button>
       
         {open && (

@@ -24,13 +24,10 @@ const LANGUAGE_EXTENSION = {
 
 const TELEMETRY_FLUSH_MS = 4000;
 
-const palette = (dark) => (dark
-  ? { bg: '#16181d', fg: '#e4e6eb', gutter: '#6d7380', line: '#1e2127', sel: '#34507c', kw: '#c3a6ff', fn: '#8ab8ff', type: '#7fd1c8', num: '#f0b27a', str: '#a5d6a0', com: '#858b98' }
-  : { bg: '#ffffff', fg: '#1b1d22', gutter: '#8c919c', line: '#f5f6f7', sel: '#cfe0fa', kw: '#7a2ea0', fn: '#1f56b5', type: '#0f6e7a', num: '#9a4b00', str: '#1f7a3f', com: '#697080' });
-
-const appearance = (theme) => {
-  const dark = theme === 'dark';
-  const c = palette(dark);
+const appearance = (theme = 'light') => {
+  const c = theme === 'dark'
+    ? { bg: '#17181c', fg: '#e4e6eb', gutter: '#a0a5b0', line: '#1e2127', sel: '#343841', kw: '#c792ea', fn: '#e4e6eb', type: '#80cbc4', num: '#ffcb6b', str: '#c3e88d', com: '#a0a5b0' }
+    : { bg: '#ffffff', fg: '#18202f', gutter: '#8c919c', line: '#f0f2f6', sel: '#d9d7ff', kw: '#7a2ea0', fn: '#4f46e5', type: '#0f6e7a', num: '#9a4b00', str: '#16805b', com: '#687183' };
   return [
     EditorView.theme({
       '&': { color: c.fg, backgroundColor: c.bg, height: '100%' },
@@ -41,7 +38,7 @@ const appearance = (theme) => {
       '&.cm-focused': { outline: 'none' },
       '.cm-cursor': { borderLeftColor: c.fg },
       '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: c.sel },
-    }, { dark }),
+    }, { dark: theme === 'dark' }),
     syntaxHighlighting(HighlightStyle.define([
       { tag: [tags.keyword, tags.operatorKeyword, tags.modifier, tags.controlKeyword], color: c.kw },
       { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: c.fn },
@@ -78,7 +75,6 @@ const CodeEditor = forwardRef(function CodeEditor({
   const viewRef = useRef(null);
   const languageCompartment = useRef(new Compartment());
   const preferencesCompartment = useRef(new Compartment());
-  const themeCompartment = useRef(new Compartment());
 
   const draftTimer = useRef(null);
   const counts = useRef({});
@@ -147,8 +143,8 @@ const CodeEditor = forwardRef(function CodeEditor({
           EditorState.tabSize.of([2, 4, 8].includes(Number(tabSize)) ? Number(tabSize) : 4),
           indentUnit.of(' '.repeat([2, 4, 8].includes(Number(tabSize)) ? Number(tabSize) : 4)),
           EditorView.theme({ '&': { fontSize: `${[12, 14, 16, 18, 20].includes(Number(fontSize)) ? Number(fontSize) : 14}px` } }),
+          ...appearance(theme),
         ]),
-        themeCompartment.current.of(appearance(theme)),
         keymap.of([indentWithTab]), // Esc then Tab still moves focus out
         EditorState.readOnly.of(readOnly),
         EditorView.contentAttributes.of({ 'aria-label': label }),
@@ -196,10 +192,6 @@ const CodeEditor = forwardRef(function CodeEditor({
     });
   }, [language]);
 
-  useEffect(() => {
-    viewRef.current?.dispatch({ effects: themeCompartment.current.reconfigure(appearance(theme)) });
-  }, [theme]);
-
   useImperativeHandle(ref, () => ({
     goToLine(n) {
       const view = viewRef.current;
@@ -226,9 +218,10 @@ const CodeEditor = forwardRef(function CodeEditor({
         EditorState.tabSize.of(safeTabSize),
         indentUnit.of(' '.repeat(safeTabSize)),
         EditorView.theme({ '&': { fontSize: `${safeFontSize}px` } }),
+        ...appearance(theme),
       ]),
     });
-  }, [fontSize, tabSize]);
+  }, [fontSize, tabSize, theme]);
 
   return <div className="editor" ref={hostRef} />;
 });

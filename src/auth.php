@@ -2,7 +2,9 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db.php';
-require_once __DIR__ . '/institutions.php';
+require_once __DIR__ . '/academic.php';
+
+const ROLES = ['admin', 'professor', 'student'];
 
 function start_session(): void
 {
@@ -15,98 +17,86 @@ function start_session(): void
     }
 }
 
+/**
+ * The account shape returned by /api/me, /api/login and the admin user list.
+ * Students carry their section for the current term (from student_academic_records).
+ */
 function format_user_session(array $user): array
 {
+    $role = in_array($user['role'] ?? '', ROLES, true) ? $user['role'] : 'student';
+    $sectionId = isset($user['section_id']) ? (int)$user['section_id'] : null;
     return [
-        'user_id'        => (int)($user['user_id'] ?? $user['id'] ?? 0),
-        'first_name'     => $user['first_name'] ?? '',
-        'middle_name'    => $user['middle_name'] ?? null,
-        'last_name'      => $user['last_name'] ?? '',
-        'email'          => $user['email'] ?? '',
-        'role'           => $user['role'] ?? 'student',
-        'is_admin'       => (bool)($user['is_admin'] ?? false),
-        'student_number' => $user['student_number'] ?? null,
-        'year_level'     => $user['year_level'] ?? null,
-        'section'        => $user['section'] ?? null,
-        'program'        => $user['program'] ?? 'BSCS',
-        'institution_id' => (int)($user['institution_id'] ?? 0),
-        'is_verified'    => (bool)($user['is_verified'] ?? true),
+        'user_id'              => (int)($user['user_id'] ?? 0),
+        'first_name'           => $user['first_name'] ?? '',
+        'middle_name'          => $user['middle_name'] ?? null,
+        'last_name'            => $user['last_name'] ?? '',
+        'email'                => $user['email'] ?? '',
+        'role'                 => $role,
+        'status'               => $user['status'] ?? 'active',
+        'must_change_password' => (bool)($user['must_change_password'] ?? false),
+        'student_number'       => $user['student_number'] ?? null,
+        'section'              => $role === 'student' && $sectionId ? [
+            'section_id'   => $sectionId,
+            'program_code' => $user['program_code'] ?? null,
+            'year_level'   => isset($user['year_level']) ? (int)$user['year_level'] : null,
+            'name'         => $user['section_name'] ?? null,
+            'label'        => section_label($user['program_code'] ?? null, $user['year_level'] ?? null, $user['section_name'] ?? null),
+        ] : null,
     ];
 }
 
-function is_valid_wmsu_email(string $email): bool
+/** Loads one account with its current-term section. */
+function load_user(PDO $pdo, string $where, array $args): ?array
 {
-    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-        return false;
-    }
-    $parts = explode('@', strtolower($email));
-    if (count($parts) !== 2) {
-        return false;
-    }
-    return resolve_institution_id(db(), $email) !== null;
+    $stmt = $pdo->prepare('SELECT u.*, ' . CURRENT_SECTION_COLUMNS . ' FROM users u ' . current_section_join('u') . " WHERE $where LIMIT 1");
+    $stmt->execute($args);
+    $row = $stmt->fetch();
+    return $row ?: null;
 }
 
+function is_valid_school_email(string $email): bool
+{
+    return email_domain_allowed($email);
+}
+
+/**
+ * Creates an account. Used by seeds, admin creation and professor roster import.
+ * Pass temporary => true to force a password change at first login.
+ */
 function register_user(array $userData, ?PDO $pdo = null): array
 {
     $pdo = $pdo ?? db();
-    $firstName = trim($userData['first_name'] ?? '');
-    $middleName = trim($userData['middle_name'] ?? '') ?: null;
-    $lastName = trim($userData['last_name'] ?? '');
-    $email = strtolower(trim($userData['email'] ?? ''));
+    $firstName = trim((string)($userData['first_name'] ?? ''));
+    $middleName = trim((string)($userData['middle_name'] ?? '')) ?: null;
+    $lastName = trim((string)($userData['last_name'] ?? ''));
+    $email = strtolower(trim((string)($userData['email'] ?? '')));
     $password = (string)($userData['password'] ?? '');
-    $studentNumber = strtoupper(trim($userData['student_number'] ?? '')) ?: null;
-    $yearLevel = trim($userData['year_level'] ?? '') ?: null;
-    $section = trim($userData['section'] ?? '') ?: null;
-    $program = trim($userData['program'] ?? '') ?: 'BSCS';
     $role = $userData['role'] ?? 'student';
-    $isAdmin = !empty($userData['is_admin']) ? 1 : 0;
-    $isVerified = !empty($userData['is_verified']) ? 1 : 0;
+    $studentNumber = $role === 'student' ? (strtoupper(trim((string)($userData['student_number'] ?? ''))) ?: null) : null;
 
-    $validPrograms = ['BSCS', 'BSIT', 'ACT-AD', 'ACT-NT'];
-    if (!in_array($program, $validPrograms, true)) {
-        $program = 'BSCS';
+    if (!in_array($role, ROLES, true)) {
+        throw new InvalidArgumentException('Unknown role');
     }
-
-    $institutionId = institution_for_account($pdo, $email, $userData['institution_id'] ?? null);
-    if ($institutionId === null) {
-        throw new InvalidArgumentException('No registered institution matches this email domain');
+    if ($firstName === '' || $lastName === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        throw new InvalidArgumentException('First name, last name and a valid email are required');
     }
-
     if ($password === '') {
         throw new InvalidArgumentException('Password cannot be empty');
     }
-    $passwordHash = password_hash($password, PASSWORD_DEFAULT);
-
     $check = $pdo->prepare('SELECT user_id FROM users WHERE email = ? LIMIT 1');
     $check->execute([$email]);
-    $existing = $check->fetch();
-
-    if ($existing) {
+    if ($check->fetchColumn() !== false) {
         throw new RuntimeException('User with this email already exists');
-    } else {
-        $ins = $pdo->prepare('
-            INSERT INTO users (first_name, middle_name, last_name, email, password_hash, role, is_admin, student_number, year_level, section, program, institution_id, is_verified)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ');
-        $ins->execute([$firstName, $middleName, $lastName, $email, $passwordHash, $role, $isAdmin, $studentNumber, $yearLevel, $section, $program, $institutionId, $isVerified]);
-        $userId = (int)$pdo->lastInsertId();
     }
-
-    return format_user_session([
-        'user_id'        => $userId,
-        'first_name'     => $firstName,
-        'middle_name'    => $middleName,
-        'last_name'      => $lastName,
-        'email'          => $email,
-        'role'           => $role,
-        'is_admin'       => (bool)$isAdmin,
-        'student_number' => $studentNumber,
-        'year_level'     => $yearLevel,
-        'section'        => $section,
-        'program'        => $program,
-        'institution_id' => $institutionId,
-        'is_verified'    => (bool)$isVerified,
-    ]);
+    $pdo->prepare('INSERT INTO users (first_name, middle_name, last_name, email, password_hash, role, student_number, is_verified, must_change_password)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        ->execute([$firstName, mb_substr((string)$middleName, 0, 60) ?: null, $lastName, $email, password_hash($password, PASSWORD_DEFAULT), $role, $studentNumber,
+            !empty($userData['is_verified']) ? 1 : 0, !empty($userData['temporary']) ? 1 : 0]);
+    $userId = (int)$pdo->lastInsertId();
+    if ($role === 'student' && !empty($userData['section_id'])) {
+        set_student_section($pdo, $userId, (int)$userData['section_id']);
+    }
+    return format_user_session(load_user($pdo, 'u.user_id = ?', [$userId]) ?? []);
 }
 
 /** Ties a session to the password it was opened with, so a password change signs other devices out. */
@@ -136,24 +126,15 @@ function current_user(): ?array
     if (!$checked) {
         $checked = true;
         try {
-            $pdo = db();
-            $stmt = $pdo->prepare('
-                SELECT user_id, first_name, middle_name, last_name, email, role, is_admin,
-                       student_number, year_level, section, program, institution_id, is_verified, password_hash
-                FROM users
-                WHERE user_id = ?
-                LIMIT 1
-            ');
-            $stmt->execute([(int)$_SESSION['user']['user_id']]);
-            $row = $stmt->fetch();
-            if (!$row || (empty($row['is_verified']) && $row['role'] === 'student')
+            $row = load_user(db(), 'u.user_id = ?', [(int)$_SESSION['user']['user_id']]);
+            if (!$row || $row['status'] !== 'active'
                 || !hash_equals(password_fingerprint($row['password_hash']), (string)($_SESSION['pw'] ?? ''))) {
                 $_SESSION = [];
                 return null;
             }
             $_SESSION['user'] = format_user_session($row);
         } catch (Throwable) {
-            // Fail closed: never continue using cached role or tenant data when the account cannot be revalidated.
+            // Fail closed: never continue with a cached role when the account cannot be revalidated.
             $_SESSION = [];
             return null;
         }
@@ -162,29 +143,42 @@ function current_user(): ?array
     return $_SESSION['user'] ?? null;
 }
 
+/** Paths an account that must change its temporary password may still use. */
+const PASSWORD_CHANGE_PATHS = ['/api/me', '/api/change-password', '/api/logout'];
+
 function require_auth(): array
 {
     $u = current_user();
     if (!$u) {
         json_error('Unauthorized. Please sign in.', 401);
     }
+    $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: '';
+    if ($u['must_change_password'] && !in_array($path, PASSWORD_CHANGE_PATHS, true)) {
+        json_response(['error' => 'Change your temporary password before continuing.', 'code' => 'password_change_required'], 403);
+    }
     return $u;
 }
 
-function require_role(string $role): array
+function require_role(string ...$roles): array
 {
     $u = require_auth();
-    if ($u['role'] !== $role) {
-        json_error("Forbidden. Only {$role}s can access this resource.", 403);
+    if (!in_array($u['role'], $roles, true)) {
+        json_error('Forbidden. This action is not available for your role.', 403);
     }
     return $u;
 }
 
 function require_admin(): array
 {
-    $u = require_auth();
-    if (empty($u['is_admin'])) {
-        json_error('Forbidden. Administrator privileges required.', 403);
-    }
-    return $u;
+    return require_role('admin');
+}
+
+function require_professor(): array
+{
+    return require_role('professor');
+}
+
+function require_student(): array
+{
+    return require_role('student');
 }

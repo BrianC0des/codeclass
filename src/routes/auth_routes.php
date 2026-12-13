@@ -4,256 +4,35 @@ declare(strict_types=1);
 require_once __DIR__ . '/../db.php';
 require_once __DIR__ . '/../response.php';
 require_once __DIR__ . '/../auth.php';
-require_once __DIR__ . '/../mailer.php';
-require_once __DIR__ . '/../throttle.php';
-
-const OTP_MAX_GUESSES = 5;
-const OTP_MAX_SENDS = 5;
 
 function format_user_payload(array $user): array
 {
     return format_user_session($user);
 }
 
-function issue_user_otp(PDO $pdo, int $userId, string $email, string $purpose, string $subject, string $label): array
-{
-    if (throttle_hit('otp-send:' . $userId, 600) > OTP_MAX_SENDS) {
-        json_error('Too many codes requested. Wait 10 minutes and try again.', 429);
-    }
-    $otp = (string)random_int(100000, 999999);
-    $otpHash = password_hash($otp, PASSWORD_DEFAULT);
-
-    $upd = $pdo->prepare('
-        UPDATE users
-        SET otp_code = ?, otp_purpose = ?, otp_expires_at = DATE_ADD(NOW(), INTERVAL 10 MINUTE)
-        WHERE user_id = ?
-    ');
-    $upd->execute([$otpHash, $purpose, $userId]);
-
-    $sent = send_otp_email($email, $subject, $otp, $label);
-
-    $cfg = is_file(__DIR__ . '/../../config.php') ? require __DIR__ . '/../../config.php' : [];
-    $isOffline = !empty($cfg['offline_mode']);
-
-    return [
-        'smtp_sent'    => $sent,
-        'dev_otp_hint' => (!$sent && $isOffline && $purpose === 'verify_email') ? $otp : null,
-    ];
-}
-
-/** A wrong guess counts against that one code; after too many the code is destroyed. */
-function reject_wrong_code(PDO $pdo, int $userId, string $otpHash, string $message): never
-{
-    if (throttle_hit('otp-guess:' . $userId . ':' . $otpHash, 900) >= OTP_MAX_GUESSES) {
-        $pdo->prepare('UPDATE users SET otp_code = NULL, otp_purpose = NULL, otp_expires_at = NULL WHERE user_id = ?')
-            ->execute([$userId]);
-        json_error('Too many wrong codes. Request a new code.', 429);
-    }
-    json_error($message);
-}
-
 function handle_auth_routes(string $method, string $path): bool
 {
-    // 1. Student Registration (Requires @wmsu.edu.ph + Unique Student ID + 6-Digit OTP)
+    // Student accounts are provisioned by professors through their classroom rosters.
+    // Public self-registration is disabled for the local-only deployment.
     if ($method === 'POST' && $path === '/api/register') {
-        $body = read_json();
-        $firstName = trim($body['first_name'] ?? '');
-        $middleName = trim($body['middle_name'] ?? '') ?: null;
-        $lastName = trim($body['last_name'] ?? '');
-        $email = strtolower(trim($body['email'] ?? ''));
-        $password = (string)($body['password'] ?? '');
-        $studentNumber = strtoupper(trim($body['student_number'] ?? '')) ?: null;
-        $yearLevel = trim($body['year_level'] ?? '') ?: null;
-        $section = trim($body['section'] ?? '') ?: null;
-        $program = trim($body['program'] ?? '') ?: 'BSCS';
-
-        $validPrograms = ['BSCS', 'BSIT', 'ACT-AD', 'ACT-NT'];
-        if (!in_array($program, $validPrograms, true)) {
-            $program = 'BSCS';
-        }
-
-        $validYears = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
-        if ($yearLevel === null || !in_array($yearLevel, $validYears, true)) {
-            $yearLevel = null;
-        }
-
-        if ($firstName === '' || $lastName === '' || $email === '' || $password === '' || $studentNumber === null || $yearLevel === null || $section === null) {
-            json_error('All required fields (first name, last name, student ID, year level, section, email, password) must be filled');
-        }
-
-        if (!is_valid_wmsu_email($email)) {
-            json_error('Please use your official @wmsu.edu.ph institutional email address or affiliated institution domain');
-        }
-
-        if (!preg_match('/^[A-Z0-9-]{5,20}$/', $studentNumber)) {
-            json_error('Enter a valid Student ID format (e.g. 2023-01234)');
-        }
-
-        if (strlen($password) < 8) {
-            json_error('Password must be at least 8 characters long');
-        }
-
-        $pdo = db();
-
-        $institutionId = resolve_institution_id($pdo, $email);
-        if ($institutionId === null) {
-            json_error('Your school is not registered in CodeRoom yet. Ask your administrator to add its email domain.');
-        }
-
-        // Check for existing email or student_number
-        $stmt = $pdo->prepare('SELECT user_id, email, student_number, is_verified FROM users WHERE email = ? OR student_number = ? LIMIT 2');
-        $stmt->execute([$email, $studentNumber]);
-        $existingRows = $stmt->fetchAll();
-
-        $passwordHash = password_hash($password, PASSWORD_DEFAULT);
-        $userId = null;
-
-        if (count($existingRows) === 1 && (int)$existingRows[0]['is_verified'] === 0 && $existingRows[0]['email'] === $email && $existingRows[0]['student_number'] === $studentNumber) {
-            // Re-registration of an unverified account: update details and send fresh OTP
-            $userId = (int)$existingRows[0]['user_id'];
-            $upd = $pdo->prepare('
-                UPDATE users
-                SET first_name = ?, middle_name = ?, last_name = ?, password_hash = ?, year_level = ?, section = ?, program = ?, institution_id = ?
-                WHERE user_id = ?
-            ');
-            $upd->execute([$firstName, $middleName, $lastName, $passwordHash, $yearLevel, $section, $program, $institutionId, $userId]);
-        } elseif (!empty($existingRows)) {
-            foreach ($existingRows as $row) {
-                if ($row['email'] === $email) {
-                    json_error('An account with this email address already exists');
-                }
-                if (strcasecmp((string)$row['student_number'], $studentNumber) === 0) {
-                    json_error('This Student ID is already registered to an account. If someone else claimed your ID, contact your professor.');
-                }
-            }
-            json_error('Account already exists');
-        } else {
-            $insertStmt = $pdo->prepare('
-                INSERT INTO users (first_name, middle_name, last_name, email, password_hash, role, is_admin, student_number, year_level, section, program, institution_id, is_verified)
-                VALUES (?, ?, ?, ?, ?, "student", 0, ?, ?, ?, ?, ?, 0)
-            ');
-            $insertStmt->execute([$firstName, $middleName, $lastName, $email, $passwordHash, $studentNumber, $yearLevel, $section, $program, $institutionId]);
-            $userId = (int)$pdo->lastInsertId();
-        }
-
-        $otpResult = issue_user_otp(
-            $pdo,
-            $userId,
-            $email,
-            'verify_email',
-            'CodeRoom - 6-Digit Email Verification Code',
-            'Student Account Verification'
-        );
-
-        json_response([
-            'requires_verification' => true,
-            'email'                 => $email,
-            'smtp_sent'             => $otpResult['smtp_sent'],
-            'dev_otp_hint'          => $otpResult['dev_otp_hint'],
-            'message'               => 'A 6-digit verification code has been sent to ' . $email,
-        ], 201);
-        return true;
+        json_error('Student accounts are created by your professor. Contact your professor to be added to the class roster.', 403);
     }
 
-    // 2. Verify 6-Digit Email OTP
-    if ($method === 'POST' && $path === '/api/verify-email') {
-        $body = read_json();
-        $email = strtolower(trim($body['email'] ?? ''));
-        $code = trim((string)($body['code'] ?? ''));
-
-        if ($email === '' || !preg_match('/^\d{6}$/', $code)) {
-            json_error('Please enter a valid 6-digit verification code');
-        }
-
-        $pdo = db();
-        $stmt = $pdo->prepare('
-            SELECT user_id, first_name, middle_name, last_name, email, role, is_admin, student_number, year_level, section,
-                   program, institution_id, is_verified, otp_code, otp_purpose,
-                   (otp_expires_at IS NOT NULL AND otp_expires_at > NOW()) AS otp_valid
-            FROM users
-            WHERE email = ?
-            LIMIT 1
-        ');
-        $stmt->execute([$email]);
-        $user = $stmt->fetch();
-
-        if (!$user) {
-            json_error('Account not found', 404);
-        }
-
-        if ((int)$user['is_verified'] === 1) {
-            json_error('This account is already verified. Please sign in with your password.');
-        }
-
-        if ($user['otp_purpose'] !== 'verify_email' || empty($user['otp_code']) || !(bool)$user['otp_valid']) {
-            json_error('Verification code has expired. Please request a new code.');
-        }
-
-        if (!password_verify($code, $user['otp_code'])) {
-            reject_wrong_code($pdo, (int)$user['user_id'], $user['otp_code'], 'Invalid 6-digit verification code');
-        }
-
-        $upd = $pdo->prepare('
-            UPDATE users
-            SET is_verified = 1, otp_code = NULL, otp_purpose = NULL, otp_expires_at = NULL,
-                failed_login_attempts = 0, locked_until = NULL
-            WHERE user_id = ?
-        ');
-        $upd->execute([(int)$user['user_id']]);
-
-        $user['is_verified'] = 1;
-        $userData = format_user_payload($user);
-        login_user($userData);
-
-        json_response(['user' => $userData]);
-        return true;
-    }
-
-    // 3. Resend 6-Digit OTP (Email Verification or Password Reset)
+    // Legacy compatibility: email verification is no longer part of offline registration.
     if ($method === 'POST' && $path === '/api/resend-otp') {
-        $body = read_json();
-        $email = strtolower(trim($body['email'] ?? ''));
-        if (($body['purpose'] ?? 'verify_email') !== 'verify_email') {
-            json_error('Use Forgot password to request a new reset code.');
-        }
-        $purpose = 'verify_email';
-
-        if ($email === '') {
-            json_error('Email address is required');
-        }
-
-        $pdo = db();
-        $stmt = $pdo->prepare('SELECT user_id, email, is_verified FROM users WHERE email = ? LIMIT 1');
-        $stmt->execute([$email]);
-        $user = $stmt->fetch();
-
-        if (!$user) {
-            json_error('No account found with that email address', 404);
-        }
-
-        if ($purpose === 'verify_email' && (int)$user['is_verified'] === 1) {
-            json_error('This account is already verified. You can sign in directly.');
-        }
-
-        $otpResult = issue_user_otp($pdo, (int)$user['user_id'], $email, $purpose, 'CodeRoom - 6-Digit Email Verification Code', 'Student Account Verification');
-
-        json_response([
-            'success'      => true,
-            'smtp_sent'    => $otpResult['smtp_sent'],
-            'dev_otp_hint' => $otpResult['dev_otp_hint'],
-            'message'      => 'A new 6-digit code has been sent to ' . $email,
-        ]);
-        return true;
+        json_error('Email verification is no longer required. For offline password recovery, contact your administrator.', 400);
     }
 
-    // 4. Login (Local MySQL Password Check + Brute-Force Lockout + Verification Gate)
+    // 2. Login (local password check with brute-force lockout; no email verification required)
     if ($method === 'POST' && $path === '/api/login') {
         $body = read_json();
-        $email = strtolower(trim($body['email'] ?? ''));
+        $identifier = trim((string)($body['identifier'] ?? $body['email'] ?? ''));
+        $email = strtolower($identifier);
+        $studentNumber = strtoupper($identifier);
         $password = (string)($body['password'] ?? '');
 
-        if ($email === '' || $password === '') {
-            json_error('Please enter both email and password');
+        if ($identifier === '' || $password === '') {
+            json_error('Enter your school email or Student ID and password');
         }
 
         $pdo = db();
@@ -269,19 +48,19 @@ function handle_auth_routes(string $method, string $path): bool
         }
 
         $stmt = $pdo->prepare('
-            SELECT user_id, first_name, middle_name, last_name, email, password_hash, role, is_admin,
-                   student_number, year_level, section, program, institution_id, is_verified, failed_login_attempts,
+            SELECT user_id, first_name, middle_name, last_name, email, password_hash, role,
+                   student_number, status, must_change_password, failed_login_attempts,
                    (locked_until IS NOT NULL AND locked_until > NOW()) AS is_locked,
                    (locked_until IS NOT NULL AND locked_until <= NOW()) AS lock_expired
             FROM users
-            WHERE email = ?
+            WHERE email = ? OR student_number = ?
             LIMIT 1
         ');
-        $stmt->execute([$lookupEmail]);
+        $stmt->execute([$lookupEmail, $studentNumber]);
         $user = $stmt->fetch();
 
         if ($user && (bool)$user['is_locked']) {
-            json_error('Account temporarily locked due to 5 failed login attempts. Try again in 5 minutes or use Forgot Password.', 429);
+            json_error('Account temporarily locked due to 5 failed login attempts. Try again in 5 minutes or ask your administrator for a password reset.', 429);
         }
 
         if (!$user || !password_verify($password, $user['password_hash'])) {
@@ -296,7 +75,7 @@ function handle_auth_routes(string $method, string $path): bool
                     $incStmt->execute([$attempts, (int)$user['user_id']]);
                 }
             }
-            json_error('Invalid email or password', 401);
+            json_error('Invalid Student ID/email or password', 401);
         }
 
         // Reset failed attempts on valid password
@@ -305,134 +84,20 @@ function handle_auth_routes(string $method, string $path): bool
                 ->execute([(int)$user['user_id']]);
         }
 
-        // If student is not yet verified, trigger OTP verification screen
-        if ($user['role'] === 'student' && (int)$user['is_verified'] === 0) {
-            $otpResult = issue_user_otp(
-                $pdo,
-                (int)$user['user_id'],
-                $user['email'],
-                'verify_email',
-                'CodeRoom - 6-Digit Email Verification Code',
-                'Student Account Verification'
-            );
-            json_response([
-                'requires_verification' => true,
-                'email'                 => $user['email'],
-                'smtp_sent'             => $otpResult['smtp_sent'],
-                'dev_otp_hint'          => $otpResult['dev_otp_hint'],
-                'message'               => 'Please verify your @wmsu.edu.ph email with the 6-digit OTP code before signing in.',
-            ]);
-            return true;
+        if (($user['status'] ?? 'active') !== 'active') {
+            json_error('This account has been deactivated. Contact your administrator.', 403);
         }
 
-        $userData = format_user_payload($user);
+        $userData = format_user_payload(load_user($pdo, 'u.user_id = ?', [(int)$user['user_id']]) ?? $user);
         login_user($userData);
 
         json_response(['user' => $userData]);
         return true;
     }
 
-    // 5. Forgot Password — Request 6-Digit OTP
-    if ($method === 'POST' && $path === '/api/forgot-password') {
-        $body = read_json();
-        $email = strtolower(trim($body['email'] ?? ''));
-        $studentNumber = strtoupper(trim($body['student_number'] ?? ''));
-
-        if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            json_error('Please enter a valid email address');
-        }
-
-        $cfg = require __DIR__ . '/../../config.php';
-        if (!empty($cfg['offline_mode']) || $cfg['smtp']['host'] === '') {
-            json_error('Password reset by email is not available on this server. Ask your administrator to set a new password for you.', 503);
-        }
-
-        $pdo = db();
-        $stmt = $pdo->prepare('SELECT user_id, email, role, student_number FROM users WHERE email = ? LIMIT 1');
-        $stmt->execute([$email]);
-        $user = $stmt->fetch();
-
-        if (!$user) {
-            json_error('No account found matching that email address', 404);
-        }
-
-        if ($user['role'] === 'student') {
-            if ($studentNumber === '') {
-                json_error('Students must also provide their registered Student ID (e.g. 2023-01001) to verify identity');
-            }
-            if (strcasecmp((string)$user['student_number'], $studentNumber) !== 0) {
-                json_error('The Student ID entered does not match the record for this email address', 403);
-            }
-        }
-
-        $otpResult = issue_user_otp(
-            $pdo,
-            (int)$user['user_id'],
-            $user['email'],
-            'reset_password',
-            'CodeRoom - 6-Digit Password Reset Code',
-            'Password Reset'
-        );
-
-        json_response([
-            'success'      => true,
-            'email'        => $user['email'],
-            'smtp_sent'    => $otpResult['smtp_sent'],
-            'dev_otp_hint' => $otpResult['dev_otp_hint'],
-            'message'      => 'A 6-digit password reset code has been sent to ' . $user['email'],
-        ]);
-        return true;
-    }
-
-    // 6. Reset Password with 6-Digit OTP
-    if ($method === 'POST' && $path === '/api/reset-password') {
-        $body = read_json();
-        $email = strtolower(trim($body['email'] ?? ''));
-        $code = trim((string)($body['code'] ?? ''));
-        $newPassword = (string)($body['new_password'] ?? '');
-
-        if ($email === '' || !preg_match('/^\d{6}$/', $code)) {
-            json_error('Please enter a valid 6-digit reset code');
-        }
-
-        if (strlen($newPassword) < 8) {
-            json_error('New password must be at least 8 characters long');
-        }
-
-        $pdo = db();
-        $stmt = $pdo->prepare('
-            SELECT user_id, otp_code, otp_purpose,
-                   (otp_expires_at IS NOT NULL AND otp_expires_at > NOW()) AS otp_valid
-            FROM users
-            WHERE email = ?
-            LIMIT 1
-        ');
-        $stmt->execute([$email]);
-        $user = $stmt->fetch();
-
-        if (!$user || $user['otp_purpose'] !== 'reset_password' || empty($user['otp_code']) || !(bool)$user['otp_valid']) {
-            json_error('Reset code has expired or is invalid. Please request a new code.');
-        }
-
-        if (!password_verify($code, $user['otp_code'])) {
-            reject_wrong_code($pdo, (int)$user['user_id'], $user['otp_code'], 'Incorrect 6-digit reset code');
-        }
-
-        $hash = password_hash($newPassword, PASSWORD_DEFAULT);
-        $upd = $pdo->prepare('
-            UPDATE users
-            SET password_hash = ?, is_verified = 1,
-                otp_code = NULL, otp_purpose = NULL, otp_expires_at = NULL,
-                failed_login_attempts = 0, locked_until = NULL
-            WHERE user_id = ?
-        ');
-        $upd->execute([$hash, (int)$user['user_id']]);
-
-        json_response([
-            'success' => true,
-            'message' => 'Your password has been reset. You can now sign in.',
-        ]);
-        return true;
+    // Local-only deployment: password recovery is handled by the administrator.
+    if ($method === 'POST' && in_array($path, ['/api/forgot-password', '/api/reset-password'], true)) {
+        json_error('Email password recovery is unavailable on this local server. Ask your administrator to reset your password.', 503);
     }
 
     // 7. Authenticated Self-Service Change Password
@@ -445,6 +110,9 @@ function handle_auth_routes(string $method, string $path): bool
         if ($currentPassword === '' || strlen($newPassword) < 8) {
             json_error('Enter your current password and a new password of at least 8 characters');
         }
+        if (hash_equals($currentPassword, $newPassword)) {
+            json_error('Choose a new password that is different from the current one');
+        }
 
         $pdo = db();
         $stmt = $pdo->prepare('SELECT password_hash FROM users WHERE user_id = ? LIMIT 1');
@@ -456,13 +124,14 @@ function handle_auth_routes(string $method, string $path): bool
         }
 
         $newHash = password_hash($newPassword, PASSWORD_DEFAULT);
-        $pdo->prepare('UPDATE users SET password_hash = ? WHERE user_id = ?')
+        $pdo->prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE user_id = ?')
             ->execute([$newHash, (int)$auth['user_id']]);
         start_session();
         session_regenerate_id(true);
         $_SESSION['pw'] = password_fingerprint($newHash);
+        $_SESSION['user'] = format_user_session(load_user($pdo, 'u.user_id = ?', [(int)$auth['user_id']]));
 
-        json_response(['success' => true]);
+        json_response(['success' => true, 'user' => $_SESSION['user']]);
         return true;
     }
 
@@ -506,9 +175,6 @@ function handle_auth_routes(string $method, string $path): bool
         $firstName  = array_key_exists('first_name', $body) ? trim((string)$body['first_name']) : $user['first_name'];
         $lastName   = array_key_exists('last_name', $body) ? trim((string)$body['last_name']) : $user['last_name'];
         $middleName = array_key_exists('middle_name', $body) ? (trim((string)$body['middle_name']) ?: null) : $user['middle_name'];
-        $program    = array_key_exists('program', $body) ? trim((string)$body['program']) : $user['program'];
-        $yearLevel  = array_key_exists('year_level', $body) ? (trim((string)$body['year_level']) ?: null) : $user['year_level'];
-        $section    = array_key_exists('section', $body) ? (trim((string)$body['section']) ?: null) : $user['section'];
 
         if ($firstName === '') {
             json_error('First name is required');
@@ -516,20 +182,25 @@ function handle_auth_routes(string $method, string $path): bool
         if ($lastName === '') {
             json_error('Last name is required');
         }
+        if (mb_strlen($firstName) > 60 || mb_strlen($lastName) > 60 || mb_strlen((string)$middleName) > 60) {
+            json_error('Names must be at most 60 characters');
+        }
 
         // Changing a password must prove the current one: POST /api/change-password.
         if (!empty($body['password'])) {
             json_error('Use Change password and enter your current password.', 400);
         }
-        $pdo->prepare('
-            UPDATE users
-            SET first_name = ?, last_name = ?, middle_name = ?, program = ?, year_level = ?, section = ?
-            WHERE user_id = ?
-        ')->execute([$firstName, $lastName, $middleName, $program, $yearLevel, $section, (int)$auth['user_id']]);
-
-        $stmt->execute([(int)$auth['user_id']]);
-        $refreshed = $stmt->fetch();
-        $_SESSION['user'] = format_user_session($refreshed);
+        $pdo->prepare('UPDATE users SET first_name = ?, last_name = ?, middle_name = ? WHERE user_id = ?')
+            ->execute([$firstName, $lastName, $middleName, (int)$auth['user_id']]);
+        // Students choose their own section for the current term; closed terms are never changed.
+        if ($auth['role'] === 'student' && !empty($body['section_id'])) {
+            try {
+                set_student_section($pdo, (int)$auth['user_id'], (int)$body['section_id']);
+            } catch (InvalidArgumentException $e) {
+                json_error($e->getMessage());
+            }
+        }
+        $_SESSION['user'] = format_user_session(load_user($pdo, 'u.user_id = ?', [(int)$auth['user_id']]));
 
         if (array_key_exists('settings', $body) && is_array($body['settings'])) {
             $existing = $_SESSION['user']['settings'] ?? [];

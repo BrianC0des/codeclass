@@ -70,7 +70,6 @@ function handle_challenge_routes(string $method, string $path): bool
         $starterCode = isset($body['starter_code']) ? (string)$body['starter_code'] : null;
         $deadline = trim($body['deadline'] ?? '');
         $testCases = $body['test_cases'] ?? [];
-        $targetSection = trim($body['target_section'] ?? 'ALL');
         $startsAt = isset($body['starts_at']) && trim($body['starts_at']) !== '' ? trim($body['starts_at']) : null;
 
         $validDifficulties = ['Easy', 'Medium', 'Hard'];
@@ -89,17 +88,20 @@ function handle_challenge_routes(string $method, string $path): bool
         $testCases = test_cases_from($testCases);
 
         // Verify room ownership
-        $roomStmt = $pdo->prepare('SELECT created_by, institution_id FROM rooms WHERE room_id = ? LIMIT 1');
+        $roomStmt = $pdo->prepare('SELECT professor_id, is_archived FROM rooms WHERE room_id = ? LIMIT 1');
         $roomStmt->execute([$roomId]);
         $room = $roomStmt->fetch();
         if (!$room || !is_room_manager($user, $room)) {
             json_error('Forbidden. You do not own this room.', 403);
         }
+        if ((int)$room['is_archived'] === 1) {
+            json_error('This class is archived. Unarchive it to add challenges.', 409);
+        }
+        if (mb_strlen($title) > 160) {
+            json_error('Title must be at most 160 characters');
+        }
 
         [$formattedDeadline, $formattedStartsAt] = schedule_from($deadline, (string)$startsAt);
-        if ($targetSection === '' || strtoupper($targetSection) === 'ALL') {
-            $targetSection = 'ALL';
-        }
         [$rubrics, $rubricError] = rubric_from_input($body['rubrics'] ?? $body['rubric'] ?? null);
         if ($rubricError !== null) {
             json_error($rubricError);
@@ -109,10 +111,10 @@ function handle_challenge_routes(string $method, string $path): bool
         $pdo->beginTransaction();
         try {
             $chalStmt = $pdo->prepare('
-                INSERT INTO challenges (room_id, title, description, language, difficulty, starter_code, deadline, rubrics_json, target_section, starts_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO challenges (room_id, title, description, language, difficulty, starter_code, deadline, rubrics_json, starts_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ');
-            $chalStmt->execute([$roomId, $title, $description, $language, $difficulty, $starterCode, $formattedDeadline, $rubricsJson, $targetSection, $formattedStartsAt]);
+            $chalStmt->execute([$roomId, $title, $description, $language, $difficulty, $starterCode, $formattedDeadline, $rubricsJson, $formattedStartsAt]);
             $challengeId = (int)$pdo->lastInsertId();
 
             $tcStmt = $pdo->prepare('
@@ -136,7 +138,6 @@ function handle_challenge_routes(string $method, string $path): bool
                     'difficulty'     => $difficulty,
                     'starter_code'   => $starterCode,
                     'deadline'       => $formattedDeadline,
-                    'target_section' => $targetSection,
                     'starts_at'      => $formattedStartsAt,
                     'rubrics'        => rubric_decode($rubricsJson),
                 ]
@@ -156,7 +157,7 @@ function handle_challenge_routes(string $method, string $path): bool
         $body = read_json();
 
         $stmt = $pdo->prepare('
-            SELECT c.*, r.created_by, r.institution_id
+            SELECT c.*, r.professor_id
             FROM challenges c
             JOIN rooms r ON c.room_id = r.room_id
             WHERE c.challenge_id = ?
@@ -181,6 +182,9 @@ function handle_challenge_routes(string $method, string $path): bool
         if (!in_array($language, ['C++', 'Python', 'Java'], true)) {
             $language = $challenge['language'];
         }
+        if (!in_array($difficulty, ['Easy', 'Medium', 'Hard'], true)) {
+            $difficulty = 'Medium';
+        }
 
         if ($title === '' || $description === '') {
             json_error('Title and problem statement are required.');
@@ -189,7 +193,16 @@ function handle_challenge_routes(string $method, string $path): bool
             trim((string)($body['deadline'] ?? $challenge['deadline'])),
             trim((string)(array_key_exists('starts_at', $body) ? $body['starts_at'] : $challenge['starts_at']))
         );
-        $targetSection = trim((string)($body['target_section'] ?? $challenge['target_section'])) ?: 'ALL';
+        if ($title === '' || mb_strlen($title) > 160) {
+            json_error('Title is required (up to 160 characters)');
+        }
+        if ($language !== $challenge['language']) {
+            $done = $pdo->prepare('SELECT COUNT(*) FROM submissions WHERE challenge_id = ? AND status <> "in_progress"');
+            $done->execute([$challengeId]);
+            if ((int)$done->fetchColumn() > 0) {
+                json_error('Students have already submitted, so the language is locked.', 409);
+            }
+        }
         $rubricsJson = $challenge['rubrics_json'];
         if (isset($body['rubrics'])) {
             [$rubrics, $rubricError] = rubric_from_input($body['rubrics']);
@@ -206,16 +219,24 @@ function handle_challenge_routes(string $method, string $path): bool
                 }
             }
         }
-        $testCases = isset($body['test_cases']) ? test_cases_from($body['test_cases']) : null;
+        $testCases = null;
+        if (array_key_exists('test_cases', $body)) {
+            $submitted = $pdo->prepare('SELECT COUNT(*) FROM submissions WHERE challenge_id = ? AND status <> "in_progress"');
+            $submitted->execute([$challengeId]);
+            if ((int)$submitted->fetchColumn() > 0) {
+                json_error('Test cases are locked after students submit so existing grading results remain accurate. Create a new challenge to change the test cases.', 409);
+            }
+            $testCases = test_cases_from($body['test_cases']);
+        }
 
         $pdo->beginTransaction();
         try {
             $upd = $pdo->prepare('
                 UPDATE challenges
-                SET title = ?, description = ?, language = ?, difficulty = ?, starter_code = ?, deadline = ?, rubrics_json = ?, target_section = ?, starts_at = ?
+                SET title = ?, description = ?, language = ?, difficulty = ?, starter_code = ?, deadline = ?, rubrics_json = ?, starts_at = ?
                 WHERE challenge_id = ?
             ');
-            $upd->execute([$title, $description, $language, $difficulty, $starterCode, $deadline, $rubricsJson, $targetSection, $startsAt, $challengeId]);
+            $upd->execute([$title, $description, $language, $difficulty, $starterCode, $deadline, $rubricsJson, $startsAt, $challengeId]);
 
             if ($testCases !== null) {
                 // Keep existing rows: deleting a test case also deletes students' recorded results for it.
@@ -267,7 +288,7 @@ function handle_challenge_routes(string $method, string $path): bool
         $challengeId = (int)$m[1];
 
         $stmt = $pdo->prepare('
-            SELECT c.challenge_id, c.title, r.created_by, r.institution_id
+            SELECT c.challenge_id, c.title, r.professor_id
             FROM challenges c
             JOIN rooms r ON r.room_id = c.room_id
             WHERE c.challenge_id = ?
@@ -282,7 +303,13 @@ function handle_challenge_routes(string $method, string $path): bool
             json_error('Forbidden. You do not manage this challenge.', 403);
         }
 
-        // Schema foreign keys cascade test cases, submissions, reviews, and activity records.
+        $submitted = $pdo->prepare('SELECT COUNT(*) FROM submissions WHERE challenge_id = ?');
+        $submitted->execute([$challengeId]);
+        if ((int)$submitted->fetchColumn() > 0) {
+            json_error('This challenge has student submissions and cannot be deleted. Archive the classroom to preserve its academic records.', 409);
+        }
+
+        // Only test cases go with it; anything with submissions was refused above (and by the FK).
         $delete = $pdo->prepare('DELETE FROM challenges WHERE challenge_id = ?');
         $delete->execute([$challengeId]);
         json_response(['success' => true, 'deleted_challenge_id' => $challengeId]);

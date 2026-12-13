@@ -6,10 +6,38 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../src/db.php';
-require_once __DIR__ . '/../src/institutions.php';
+
+// Legacy-only helpers (src/institutions.php was removed in phase 13), renamed so they never clash with src/academic.php.
+function legacy_email_domain(string $email): string
+{
+    $at = strrpos($email, '@');
+    return $at === false ? '' : strtolower(trim(substr($email, $at + 1)));
+}
+
+/** Matches the email domain, or its closest registered parent (student.wmsu.edu.ph -> wmsu.edu.ph). */
+function resolve_institution_id(PDO $pdo, string $email): ?int
+{
+    $labels = explode('.', legacy_email_domain($email));
+    $stmt = $pdo->prepare('SELECT id FROM institutions WHERE domain = ? AND status <> "suspended" LIMIT 1');
+    while (count($labels) >= 2) {
+        $stmt->execute([implode('.', $labels)]);
+        $id = $stmt->fetchColumn();
+        if ($id !== false) {
+            return (int)$id;
+        }
+        array_shift($labels);
+    }
+    return null;
+}
 
 $dry = in_array('--dry-run', $argv, true);
 $pdo = db();
+// Superseded by phase 13: never touch a database that is already at schema version 13.
+if ((bool)$pdo->query("SHOW TABLES LIKE 'system_settings'")->fetchColumn()
+    && $pdo->query("SELECT setting_value FROM system_settings WHERE setting_key = 'schema_version'")->fetchColumn() === '13') {
+    echo "[OK] Schema version 13; " . basename(__FILE__) . " is not needed.\n";
+    exit(0);
+}
 
 if (!$dry) {
     $q = $pdo->query("SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'submissions' AND COLUMN_NAME = 'compile_error'");

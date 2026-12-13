@@ -15,11 +15,12 @@ test('every screen fits', async ({ page, browser }, info) => {
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
   await check(page, info, 'landing');
-  await page.getByRole('button', { name: 'Create account' }).click();
-  await check(page, info, 'signup');
+  await page.getByRole('button', { name: 'Sign In' }).first().click();
+  await check(page, info, 'signin');
+  await page.getByRole('button', { name: 'Close modal' }).click();
 
   await signIn(page, 'prof@wmsu.edu.ph');
-  const { body: made } = await call(page, 'POST', '/rooms', { name: `Object-Oriented Programming ${info.project.name}`, subject_code: 'CS 122', section: 'BSCS 2A' });
+  const { body: made } = await call(page, 'POST', '/rooms', { name: `Object-Oriented Programming ${info.project.name}`, subject_code: 'CS 122', section_id: 1, term_id: 2 });
   const room = made.room;
   for (const title of ['Temperature table', 'Bank account with overdraft protection', 'Word count']) {
     const res = await call(page, 'POST', '/challenges', {
@@ -49,6 +50,8 @@ test('every screen fits', async ({ page, browser }, info) => {
   student.on('pageerror', (e) => errors.push(e.message));
   await signIn(student, 'student2@wmsu.edu.ph');
   await call(student, 'POST', '/rooms/join', { join_code: room.join_code });
+  const { body: pending } = await call(page, 'GET', `/rooms/${room.room_id}/enrollments?status=pending`);
+  await call(page, 'POST', `/rooms/${room.room_id}/enrollments/${pending.enrollments[0].enrollment_id}`, { action: 'approve' });
   await student.reload();
   await check(student, info, 'student-classes');
   await student.goto('/#/todo');
@@ -62,7 +65,7 @@ test('every screen fits', async ({ page, browser }, info) => {
   const admin = await (await browser.newContext({ ...info.project.use })).newPage();
   admin.on('pageerror', (e) => errors.push(e.message));
   await signIn(admin, 'admin@wmsu.edu.ph');
-  for (const path of ['home', 'users', 'schools', 'new-professor']) {
+  for (const path of ['home', 'users', 'academics', 'new-professor']) {
     await admin.goto(`/#/${path}`);
     await check(admin, info, `admin-${path}`);
   }

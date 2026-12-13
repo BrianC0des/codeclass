@@ -63,6 +63,7 @@ export function ResultView({ submissionId, go, editorSettings }) {
             <div className="score-total"><strong>{s.final_score}</strong><span className="muted">/ {reviewed ? 100 : 100 - s.pending_points} points{reviewed ? '' : ' so far'}</span></div>
           </div>
           <div className="panel-body" style={{ paddingTop: 4 }}>
+            <div className="score-breakdown"><div><span>Automated score</span><strong>{s.auto_score ?? 0}</strong></div><div><span>Manual score</span><strong>{s.manual_score ?? 0}</strong></div><div><span>Final score</span><strong>{s.final_score ?? 0}</strong></div></div>
             {s.pending_points > 0 && !reviewed && <p className="muted" style={{ paddingTop: 12 }}>Your professor still has to score the other {s.pending_points} points.</p>}
             <RubricView rubric={rubrics} scores={s.rubric_scores} />
           </div>

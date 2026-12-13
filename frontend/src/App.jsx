@@ -3,7 +3,7 @@ import { api } from './api.js';
 import {
   Loading, fullName, Modal, Alert, Field, Icon, PageHead, ConfirmProvider, useConfirm, leaveGuard, PasswordInput,
 } from './components.jsx';
-import { SignIn, SignUp, VerifyEmail, ForgotPassword } from './screens/Auth.jsx';
+import { SignIn } from './screens/Auth.jsx';
 import { Landing } from './screens/Landing.jsx';
 
 // Each role's screens load separately, so visitors never download the editor or admin pages.
@@ -26,7 +26,7 @@ const ProfArchived = lazyNamed(loadProfessor, 'ProfArchived');
 const AdminOverview = lazyNamed(loadAdmin, 'AdminOverview');
 const ManageUsers = lazyNamed(loadAdmin, 'ManageUsers');
 const AddProfessorScreen = lazyNamed(loadAdmin, 'AddProfessorScreen');
-const SchoolSubscriptions = lazyNamed(loadAdmin, 'SchoolSubscriptions');
+const AcademicStructure = lazyNamed(loadAdmin, 'AcademicStructure');
 
 // URL segment -> [screen, name of the id in the URL]. "#/class/4/people" opens the class with tab "people".
 const ROUTES = {
@@ -51,7 +51,7 @@ const ROUTES = {
   },
   admin: {
     home: ['admin-overview'],
-    schools: ['subscriptions'],
+    academics: ['academic-structure'],
     users: ['admin-users'],
     'new-professor': ['add-professor'],
     settings: ['settings'],
@@ -74,14 +74,14 @@ const NAV = {
   admin: [
     ['admin-overview', 'Overview', 'grid'],
     ['admin-users', 'People', 'users'],
-    ['subscriptions', 'Schools', 'building'],
+    ['academic-structure', 'Academic structure', 'graduation-cap'],
     ['settings', 'Settings', 'settings'],
   ],
 };
 
 const PARENT = { editor: 'todo', result: 'todo', review: 'submissions', 'add-professor': 'admin-users' };
 
-const roleOf = (u) => (u?.is_admin ? 'admin' : u?.role === 'professor' ? 'professor' : 'student');
+const roleOf = (u) => (u?.role === 'admin' ? 'admin' : u?.role === 'professor' ? 'professor' : 'student');
 
 function hashFor(role, name, params = {}) {
   const hit = Object.entries(ROUTES[role]).find(([, [screen]]) => screen === name);
@@ -107,14 +107,13 @@ const list = (x, key) => (Array.isArray(x) ? x : x?.[key] || []);
 function AppInner() {
   const askConfirm = useConfirm();
   const [user, setUser] = useState(undefined);
+  const [theme, setTheme] = useState(() => store.get('coderoom.theme', 'dark') === 'light' ? 'light' : 'dark');
   const [authView, setAuthView] = useState('signin');
   const [authOpen, setAuthOpen] = useState(() => ['#signup', '#signin'].includes(window.location.hash));
-  const [pendingEmail, setPendingEmail] = useState('');
-  const [pendingDevOtp, setPendingDevOtp] = useState(null);
   const [authFlash, setAuthFlash] = useState('');
   const [hash, setHash] = useState(window.location.hash);
   const [term, setTerm] = useState(null);
-  const [editingTerm, setEditingTerm] = useState(false);
+  const [forcePasswordChange, setForcePasswordChange] = useState(false);
   const [rooms, setRooms] = useState([]);
   const [collapsed, setCollapsed] = useState(() => store.get('coderoom.sidebarCollapsed') === '1');
   const [navOpen, setNavOpen] = useState(false);
@@ -122,25 +121,32 @@ function AppInner() {
   const [editorSettings, setEditorSettings] = useState(loadSettings);
   const role = roleOf(user);
   const roleRef = useRef(role);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
   roleRef.current = role;
 
   useEffect(() => {
     const onHash = () => {
       const next = window.location.hash;
       if (next === '#signup' || next === '#signin') {
-        setAuthView(next.slice(1));
+        setAuthView('signin');
         setAuthOpen(true);
       }
       setHash(next);
       setNavOpen(false);
       window.scrollTo(0, 0);
     };
-    if (window.location.hash === '#signup') setAuthView('signup');
+    if (window.location.hash === '#signup') {
+      setAuthView('signin');
+      window.history.replaceState(null, '', window.location.pathname);
+    }
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
-  const reloadTerm = useCallback(() => { api.academicTerm().then(setTerm).catch(() => {}); }, []);
+  const reloadTerm = useCallback(() => { api.terms().then((res) => setTerm(res.current_term || null)).catch(() => {}); }, []);
   const reloadRooms = useCallback(() => {
     api.rooms()
       .then((res) => setRooms(list(res, 'rooms').filter((r) => !Number(r.is_archived))))
@@ -154,12 +160,16 @@ function AppInner() {
 
   const start = useCallback((u) => {
     setUser(u);
+    setForcePasswordChange(!!u?.must_change_password);
     reloadTerm();
     reloadRooms();
   }, [reloadTerm, reloadRooms]);
 
   useEffect(() => {
+    const requirePasswordChange = () => setForcePasswordChange(true);
+    window.addEventListener('coderoom:password-change-required', requirePasswordChange);
     api.me().then((res) => start(res.user || res)).catch(() => setUser(null));
+    return () => window.removeEventListener('coderoom:password-change-required', requirePasswordChange);
   }, [start]);
 
   const go = useCallback(async (name, params = {}, { replace = false } = {}) => {
@@ -197,11 +207,6 @@ function AppInner() {
       if (!window.location.hash.startsWith('#/')) window.location.hash = '#/home';
       start(u);
     };
-    const needVerify = (email, devOtp = null) => {
-      setPendingEmail(email);
-      setPendingDevOtp(devOtp);
-      setAuthView('verify');
-    };
     return (
       <>
         <Landing onOpenAuth={(view = 'signin') => { setAuthView(view); setAuthOpen(true); }} />
@@ -211,21 +216,7 @@ function AppInner() {
               {authView === 'signin' && (
                 <SignIn
                   onAuthed={onAuthed}
-                  switchToSignUp={() => { setAuthFlash(''); setAuthView('signup'); }}
-                  switchToForgot={() => { setAuthFlash(''); setAuthView('forgot'); }}
-                  onNeedVerify={needVerify}
                   flashMessage={authFlash}
-                  onClose={close}
-                />
-              )}
-              {authView === 'signup' && <SignUp switchToSignIn={() => setAuthView('signin')} onNeedVerify={needVerify} onClose={close} />}
-              {authView === 'verify' && (
-                <VerifyEmail email={pendingEmail} initialDevOtp={pendingDevOtp} onAuthed={onAuthed} switchToSignIn={() => setAuthView('signin')} onClose={close} />
-              )}
-              {authView === 'forgot' && (
-                <ForgotPassword
-                  switchToSignIn={() => setAuthView('signin')}
-                  onResetSuccess={(msg) => { setAuthFlash(msg); setAuthView('signin'); }}
                   onClose={close}
                 />
               )}
@@ -233,6 +224,20 @@ function AppInner() {
           </div>
         )}
       </>
+    );
+  }
+
+  if (user.must_change_password || forcePasswordChange) {
+    return (
+      <div className="modal-backdrop forced-password-backdrop">
+        <div className="auth-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="forced-password-title">
+          <ForcedPasswordChange
+            user={user}
+            onChanged={(nextUser) => { setUser(nextUser); setForcePasswordChange(false); reloadTerm(); reloadRooms(); }}
+            onLogout={async () => { try { await api.logout(); } finally { setUser(null); setRooms([]); } }}
+          />
+        </div>
+      </div>
     );
   }
 
@@ -245,7 +250,7 @@ function AppInner() {
   const screens = {
     'student-dashboard': () => <StudentDashboard {...props} />,
     'student-room': () => <StudentRoomView {...props} roomId={p.roomId} tab={p.tab} />,
-    editor: () => <ChallengeEditor {...props} challengeId={p.challengeId} onSettingsChange={updateSettings} />,
+    editor: () => <ChallengeEditor {...props} challengeId={p.challengeId} />,
     result: () => <ResultView {...props} submissionId={p.submissionId} />,
     todo: () => <StudentTodo {...props} />,
     'prof-dashboard': () => <ProfDashboard {...props} term={term} />,
@@ -257,7 +262,7 @@ function AppInner() {
     'admin-overview': () => <AdminOverview {...props} />,
     'admin-users': () => <ManageUsers {...props} />,
     'add-professor': () => <AddProfessorScreen {...props} />,
-    subscriptions: () => <SchoolSubscriptions {...props} />,
+    'academic-structure': () => <AcademicStructure {...props} />,
     archived: () => (role === 'professor' ? <ProfArchived {...props} /> : <StudentArchived {...props} />),
     settings: () => (
       <SettingsScreen
@@ -282,11 +287,20 @@ function AppInner() {
 
   const active = PARENT[view.name] || view.name;
   const roomScreen = role === 'professor' ? 'prof-room' : 'student-room';
-  const termLabel = term ? `${term.active_semester}, ${term.active_school_year}` : '';
+  const termLabel = term ? `${term.semester}, ${term.school_year}` : '';
+  const currentRoom = rooms.find((r) => Number(r.room_id) === Number(p.roomId));
+  const currentLabel = currentRoom?.name || NAV[role].find(([name]) => name === active)?.[1] || 'CodeRoom';
+  const roleLabel = { admin: 'Administration', professor: 'Teaching workspace', student: 'Student workspace' }[role];
   const toggleNav = () => setCollapsed((c) => { store.set('coderoom.sidebarCollapsed', c ? '0' : '1'); return !c; });
+  const toggleTheme = () => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    store.set('coderoom.theme', next);
+  };
 
   return (
     <div className={`app-shell${collapsed ? ' collapsed' : ''}${navOpen ? ' nav-open' : ''}`}>
+      <a className="skip-link" href="#main-content">Skip to main content</a>
       <aside className="sidebar">
         <button type="button" className="brand" onClick={() => go(ROUTES[role].home[0])} aria-label="CodeRoom, go to start">
           <i>&lt;/&gt;</i><span>CodeRoom</span>
@@ -306,7 +320,7 @@ function AppInner() {
               onClick={() => go(roomScreen, { roomId: r.room_id })}
             >
               <span>{r.name}</span>
-              <small>{[r.subject_code, r.section].filter(Boolean).join(' · ')}</small>
+              <small>{[r.subject_code, r.section?.label || r.section].filter(Boolean).join(' · ')}</small>
             </button>
           ))}
         </nav>
@@ -325,18 +339,49 @@ function AppInner() {
         <header className="topbar">
           <button type="button" className="icon-btn only-mobile" aria-label="Open menu" onClick={() => setNavOpen(true)}><Icon name="menu" size={20} /></button>
           <button type="button" className="icon-btn not-mobile" aria-label={collapsed ? 'Expand menu' : 'Collapse menu'} onClick={toggleNav}><Icon name="menu" size={18} /></button>
-          {termLabel && (role === 'student'
-            ? <span className="term-badge">{termLabel}</span>
-            : <button type="button" className="term-badge" onClick={() => setEditingTerm(true)} title="Change the school term">{termLabel}</button>)}
+          <div className="topbar-context"><small>{roleLabel}</small><strong>{currentLabel}</strong></div>
+          {termLabel && <span className="term-badge">{termLabel}</span>}
+          <button type="button" className="icon-btn theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`} title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}>
+            <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18} />
+          </button>
         </header>
-        <main className="main-content">{screen}</main>
+        <main className="main-content" id="main-content" tabIndex={-1}>{screen}</main>
       </div>
 
-      {editingTerm && (
-        <TermModal currentTerm={term} onClose={() => setEditingTerm(false)} onSaved={() => { setEditingTerm(false); reloadTerm(); }} />
-      )}
     </div>
   );
+}
+
+function ForcedPasswordChange({ user, onChanged, onLogout }) {
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (next.length < 8) return setError('Use at least 8 characters.');
+    if (next !== confirm) return setError('The passwords do not match.');
+    setBusy(true);
+    try {
+      await api.changePassword(current, next);
+      const res = await api.me();
+      onChanged(res.user || res);
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  };
+  return <div className="auth-shell"><div className="auth-panel">
+    <div className="auth-copy"><h1 id="forced-password-title">Change your temporary password</h1><p>Hi {fullName(user)}, choose a new password to continue using CodeRoom.</p></div>
+    <form className="auth-form" onSubmit={submit}>
+      <Alert>{error}</Alert>
+      <Field label="Temporary password"><PasswordInput value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" /></Field>
+      <Field label="New password"><PasswordInput value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" /></Field>
+      <Field label="Confirm new password"><PasswordInput value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" /></Field>
+      <button className="btn btn-primary full" disabled={busy}>{busy ? 'Saving…' : 'Change password'}</button>
+      <button type="button" className="btn btn-ghost full" onClick={onLogout}>Sign out</button>
+    </form>
+  </div></div>;
 }
 
 const AVATAR_COLORS = ['#9b1c31', '#1f56b5', '#17734a', '#8a5a00', '#6b3fa0', '#0f6e7a', '#454952'];
@@ -406,7 +451,7 @@ function SettingsScreen({ user, role, avatarColor, onAvatarColor, onProfileSaved
               <Field label="Last name"><input value={last} onChange={(e) => setLast(e.target.value)} /></Field>
             </div>
             <p className="muted">
-              {[user.email, role === 'student' && user.program, role === 'student' && user.section].filter(Boolean).join(' · ')}
+              {[user.email, role === 'student' && user.section?.program_code, role === 'student' && user.section?.label].filter(Boolean).join(' · ')}
               {role === 'student' && '. Ask an administrator to correct your section or email.'}
             </p>
             <div className="form-actions"><button className="btn btn-primary">Save profile</button></div>
@@ -452,64 +497,6 @@ function SettingsScreen({ user, role, avatarColor, onAvatarColor, onProfileSaved
   );
 }
 
-function TermModal({ currentTerm, onClose, onSaved }) {
-  const [mode, setMode] = useState(currentTerm?.mode || 'auto');
-  const [schoolYear, setSchoolYear] = useState(currentTerm?.active_school_year || '2026-2027');
-  const [semester, setSemester] = useState(currentTerm?.active_semester || '1st Semester');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  const syList = currentTerm?.available_school_years || ['2025-2026', '2026-2027', '2027-2028'];
-  const semList = ['1st Semester', '2nd Semester', 'Summer'];
-
-  const submit = async (e) => {
-    e.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      await api.updateAcademicTerm({ term_mode: mode, school_year: schoolYear, semester });
-      onSaved();
-    } catch (err) {
-      setError(err.message);
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Modal title="School term" subtitle="New classes use this school year and semester." onClose={onClose}>
-      <form onSubmit={submit}>
-        <Alert>{error}</Alert>
-
-        <label className="check-row">
-          <input type="radio" name="term-mode" checked={mode === 'auto'} onChange={() => setMode('auto')} />
-          <span>Follow the calendar<small>{currentTerm?.auto_school_year}, {currentTerm?.auto_semester}</small></span>
-        </label>
-        <label className="check-row">
-          <input type="radio" name="term-mode" checked={mode === 'manual'} onChange={() => setMode('manual')} />
-          <span>Choose a term</span>
-        </label>
-        {mode === 'manual' && (
-          <div className="form-grid">
-            <Field label="School year">
-              <select value={schoolYear} onChange={(e) => setSchoolYear(e.target.value)}>
-                {syList.map((sy) => <option key={sy}>{sy}</option>)}
-              </select>
-            </Field>
-            <Field label="Semester">
-              <select value={semester} onChange={(e) => setSemester(e.target.value)}>
-                {semList.map((x) => <option key={x}>{x}</option>)}
-              </select>
-            </Field>
-          </div>
-        )}
-        <div className="form-actions">
-          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save term'}</button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
 
 export default function App() {
   return (

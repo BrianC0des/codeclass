@@ -49,3 +49,10 @@ One rubric, shown the same way in four places: the builder, the workspace's Grad
 - Numbers, logs or statuses that are not real data.
 - Settings that do nothing.
 - Anything loaded from a CDN.
+
+## Refinement rules
+
+- Keep the staging visual language as the source of truth: crimson identity accent, ink primary actions, IBM Plex Sans/Mono, quiet neutral surfaces, and compact information-first layouts.
+- Use subtle elevation to distinguish meaningful cards from the page canvas; avoid strong shadows on every nested region. Clickable cards must have visible hover and keyboard-focus states.
+- Preserve existing page composition. Improve hierarchy with measured spacing, clearer heading rhythm, and consistent component states before introducing new card grids or decorative elements.
+- The `main` branch's product-contract discipline is adopted through `PRODUCT.md`; its indigo/navy rebrand, marketing-heavy layouts, and older component implementations are not copied wholesale.

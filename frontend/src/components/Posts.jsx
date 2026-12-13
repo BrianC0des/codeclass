@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { api } from '../api.js';
 import { Alert, Empty, fmtDate, useConfirm } from '../components.jsx';
 
+const initials = (name = '') => name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || 'P';
+
 // Class announcements. Professors can write and delete; students read.
-export function Posts({ roomId, posts, canPost = false, onChanged }) {
+export function Posts({ roomId, posts, canPost = false, author = '', onChanged }) {
   const askConfirm = useConfirm();
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
@@ -30,26 +32,36 @@ export function Posts({ roomId, posts, canPost = false, onChanged }) {
   };
 
   return (
-    <div className="stack" style={{ maxWidth: 760 }}>
+    <div className="stack stream-stack">
       <Alert>{error}</Alert>
       {canPost && (
-        <form onSubmit={publish}>
-          <textarea rows={3} aria-label="New announcement" placeholder="Write an announcement for this class" value={body} onChange={(e) => setBody(e.target.value)} maxLength={5000} />
-          <div className="form-actions" style={{ marginTop: 8 }}><button className="btn btn-primary" disabled={busy || !body.trim()}>{busy ? 'Posting…' : 'Post'}</button></div>
+        <form className="announcement-composer" onSubmit={publish}>
+          <span className="avatar stream-avatar" aria-hidden="true">{initials(author)}</span>
+          <textarea rows={1} aria-label="New announcement" placeholder="Announce something to your class" value={body} onChange={(e) => setBody(e.target.value)} maxLength={5000} />
+          <button className="btn btn-primary" disabled={busy || !body.trim()}>{busy ? 'Posting…' : 'Post'}</button>
         </form>
       )}
-      <div className="panel">
-        {posts.length === 0 && <Empty title="No announcements yet" />}
+      {posts.length === 0 ? (
+        <div className="stream-empty"><Empty title="No announcements yet">Class updates will appear here.</Empty></div>
+      ) : (
+        <div className="stream-posts">
         {posts.map((post) => (
           <article className="post" key={post.post_id}>
-            <div className="row" style={{ justifyContent: 'space-between' }}>
-              <span><strong>{post.author}</strong> <small className="muted">{fmtDate(post.created_at)}</small></span>
-              {canPost && <button className="text-link" onClick={() => remove(post)}>Delete</button>}
+            <span className="avatar stream-avatar" aria-hidden="true">{initials(post.author)}</span>
+            <div className="post-content">
+              <div className="post-head">
+                <div>
+                  <strong>{post.author}</strong>
+                  <small>{fmtDate(post.created_at)}</small>
+                </div>
+                {canPost && <button className="btn btn-ghost sm" onClick={() => remove(post)}>Delete</button>}
+              </div>
+              <p>{post.body}</p>
             </div>
-            <p>{post.body}</p>
           </article>
         ))}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

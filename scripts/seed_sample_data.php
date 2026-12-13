@@ -1,40 +1,42 @@
 <?php
 declare(strict_types=1);
 
+/**
+ * Development sample data (schema version 13). Uses well-known demo passwords: never run it on a
+ * production or classroom database.
+ */
+
 require_once __DIR__ . '/../src/db.php';
 require_once __DIR__ . '/../src/grader.php';
+require_once __DIR__ . '/../src/academic.php';
+require_once __DIR__ . '/../src/rubrics.php';
 
 $pdo = get_db();
 
-echo "Seeding CodeRoom database with comprehensive sample data (Phases 2-7)...\n";
+echo "Seeding CodeRoom database with sample data...\n";
 
-// 0. Seed Institutions
-$instCount = (int)$pdo->query('SELECT COUNT(*) FROM institutions')->fetchColumn();
-if ($instCount === 0) {
-    $insInst = $pdo->prepare('INSERT INTO institutions (name, short_name, domain, plan_tier, max_students, status) VALUES (?, ?, ?, ?, ?, ?)');
-    $insInst->execute(['Western Mindanao State University', 'WMSU', 'wmsu.edu.ph', 'institutional', 10000, 'active']);
-    $insInst->execute(['Ateneo de Zamboanga University', 'ADZU', 'adzu.edu.ph', 'college', 1500, 'active']);
-    $insInst->execute(['Zamboanga Peninsula Polytechnic State University', 'ZPPSU', 'zppsu.edu.ph', 'department', 500, 'trial']);
-    echo "✓ Seeded default institutions\n";
+// 1. Programs and the current academic term
+$programs = ['BSCS' => 'BS Computer Science', 'BSIT' => 'BS Information Technology', 'ACT-AD' => 'Associate in Computer Technology (Application Development)'];
+$insProgram = $pdo->prepare('INSERT IGNORE INTO programs (code, name) VALUES (?, ?)');
+foreach ($programs as $code => $name) {
+    $insProgram->execute([$code, $name]);
 }
-$wmsuId = (int)$pdo->query("SELECT id FROM institutions WHERE domain = 'wmsu.edu.ph'")->fetchColumn();
-if ($wmsuId <= 0) {
-    fwrite(STDERR, "No institution is registered for wmsu.edu.ph.\n");
-    exit(1);
+$pdo->exec("INSERT IGNORE INTO academic_terms (school_year, semester) VALUES ('2026-2027', '1st Semester')");
+if (current_term($pdo) === null) {
+    $pdo->exec("UPDATE academic_terms SET is_current = 1 WHERE school_year = '2026-2027' AND semester = '1st Semester' AND status = 'open'");
 }
-
-
-// 1. System Settings
-$settings = [
-    'term_mode'   => 'manual',
-    'school_year' => '2026-2027',
-    'semester'    => '1st Semester',
-];
-$stmt = $pdo->prepare('INSERT INTO system_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
-foreach ($settings as $k => $v) {
-    $stmt->execute([$k, $v]);
-}
-echo "✓ System settings configured (SY 2026-2027 · 1st Semester)\n";
+$termId = (int)(current_term($pdo)['term_id'] ?? 0);
+/** Section id for "BSCS 2B"-style text, created on first use. */
+$sectionFor = static function (string $programCode, string $label) use ($pdo): int {
+    $name = trim((string)preg_replace('/^' . preg_quote($programCode, '/') . '\s*/i', '', $label));
+    $year = preg_match('/([1-5])/', $name, $m) ? (int)$m[1] : 1;
+    $pid = (int)$pdo->query('SELECT program_id FROM programs WHERE code = ' . $pdo->quote($programCode))->fetchColumn();
+    $pdo->prepare('INSERT IGNORE INTO sections (program_id, year_level, name) VALUES (?, ?, ?)')->execute([$pid, $year, $name]);
+    $st = $pdo->prepare('SELECT section_id FROM sections WHERE program_id = ? AND year_level = ? AND name = ?');
+    $st->execute([$pid, $year, $name]);
+    return (int)$st->fetchColumn();
+};
+echo "✓ Programs, sections and the current term (SY 2026-2027 · 1st Semester)\n";
 
 // 2. Users
 $users = [
@@ -44,13 +46,11 @@ $users = [
         'last_name'      => 'Administrator',
         'email'          => 'admin@wmsu.edu.ph',
         'password'       => 'admin123',
-        'role'           => 'professor',
-        'is_admin'       => 1,
+        'role'           => 'admin',
         'student_number' => null,
         'program'        => 'BSCS',
         'year_level'     => null,
         'section'        => null,
-        'institution_id' => $wmsuId,
     ],
     [
         'first_name'     => 'Alan',
@@ -59,12 +59,10 @@ $users = [
         'email'          => 'prof@wmsu.edu.ph',
         'password'       => 'prof123',
         'role'           => 'professor',
-        'is_admin'       => 0,
         'student_number' => null,
         'program'        => 'BSCS',
         'year_level'     => null,
         'section'        => null,
-        'institution_id' => $wmsuId,
     ],
     [
         'first_name'     => 'John',
@@ -73,12 +71,10 @@ $users = [
         'email'          => 'student1@wmsu.edu.ph',
         'password'       => 'password123',
         'role'           => 'student',
-        'is_admin'       => 0,
         'student_number' => '2023-01001',
         'program'        => 'BSCS',
         'year_level'     => '2nd Year',
         'section'        => 'BSCS 2B',
-        'institution_id' => $wmsuId,
     ],
     [
         'first_name'     => 'Jane',
@@ -87,12 +83,10 @@ $users = [
         'email'          => 'student2@wmsu.edu.ph',
         'password'       => 'password123',
         'role'           => 'student',
-        'is_admin'       => 0,
         'student_number' => '2023-01002',
         'program'        => 'BSIT',
         'year_level'     => '2nd Year',
         'section'        => 'BSIT 2A',
-        'institution_id' => $wmsuId,
     ],
     [
         'first_name'     => 'Carlos',
@@ -101,102 +95,59 @@ $users = [
         'email'          => 'student3@wmsu.edu.ph',
         'password'       => 'password123',
         'role'           => 'student',
-        'is_admin'       => 0,
         'student_number' => '2023-01003',
         'program'        => 'ACT-AD',
         'year_level'     => '2nd Year',
         'section'        => 'ACT-AD 2A',
-        'institution_id' => $wmsuId,
     ],
 ];
 
 $userMap = []; // email => user_id
-
+$ins = $pdo->prepare('INSERT INTO users (first_name, middle_name, last_name, email, password_hash, role, student_number, is_verified) VALUES (?, ?, ?, ?, ?, ?, ?, 1)');
 foreach ($users as $u) {
-    $hash = password_hash($u['password'], PASSWORD_DEFAULT);
     $check = $pdo->prepare('SELECT user_id FROM users WHERE email = ?');
     $check->execute([$u['email']]);
     $existing = $check->fetchColumn();
-
     if ($existing) {
-        $upd = $pdo->prepare('
-            UPDATE users SET
-                first_name = ?, middle_name = ?, last_name = ?, password_hash = ?,
-                role = ?, is_admin = ?, student_number = ?, program = ?, year_level = ?, section = ?,
-                institution_id = ?, is_verified = 1
-            WHERE user_id = ?
-        ');
-        $upd->execute([
-            $u['first_name'], $u['middle_name'], $u['last_name'], $hash,
-            $u['role'], $u['is_admin'], $u['student_number'], $u['program'], $u['year_level'], $u['section'],
-            $u['institution_id'], $existing
-        ]);
+        // Existing accounts keep their role (the database refuses role changes for accounts with history).
+        $pdo->prepare('UPDATE users SET first_name = ?, middle_name = ?, last_name = ?, password_hash = ?, is_verified = 1 WHERE user_id = ?')
+            ->execute([$u['first_name'], $u['middle_name'], $u['last_name'], password_hash($u['password'], PASSWORD_DEFAULT), $existing]);
         $userMap[$u['email']] = (int)$existing;
     } else {
-        $ins = $pdo->prepare('
-            INSERT INTO users (first_name, middle_name, last_name, email, password_hash, role, is_admin, student_number, program, year_level, section, institution_id, is_verified)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-        ');
-        $ins->execute([
-            $u['first_name'], $u['middle_name'], $u['last_name'], $u['email'], $hash,
-            $u['role'], $u['is_admin'], $u['student_number'], $u['program'], $u['year_level'], $u['section'],
-            $u['institution_id']
-        ]);
+        $ins->execute([$u['first_name'], $u['middle_name'], $u['last_name'], $u['email'], password_hash($u['password'], PASSWORD_DEFAULT),
+            $u['role'], $u['role'] === 'student' ? $u['student_number'] : null]);
         $userMap[$u['email']] = (int)$pdo->lastInsertId();
     }
+    if ($u['role'] === 'student' && !empty($u['section']) && $termId > 0) {
+        set_student_section($pdo, $userMap[$u['email']], $sectionFor($u['program'], $u['section']));
+    }
 }
-echo "✓ Users seeded (Admin, Professor, and 3 Students with BSCS, BSIT, ACT-AD programs)\n";
+echo "✓ Users seeded (Admin, Professor, and 3 Students with BSCS, BSIT, ACT-AD sections)\n";
 
 $profId = $userMap['prof@wmsu.edu.ph'];
 
-// 3. Rooms
+// 3. Classrooms, each targeting one section offering in the current term
 $rooms = [
-    [
-        'name'         => 'CS 211 - Data Structures & Algorithms',
-        'subject_code' => 'CS 211',
-        'program'      => 'BSCS',
-        'join_code'    => 'CS211A',
-        'school_year'  => '2026-2027',
-        'semester'     => '1st Semester',
-        'year_level'   => '2nd Year',
-        'section'      => 'BSCS 2B',
-    ],
-    [
-        'name'         => 'CC 102 - Computer Programming 2 (OOP)',
-        'subject_code' => 'CC 102',
-        'program'      => 'BSIT',
-        'join_code'    => 'CC102B',
-        'school_year'  => '2026-2027',
-        'semester'     => '1st Semester',
-        'year_level'   => '1st Year',
-        'section'      => 'BSIT 1A',
-    ],
+    ['name' => 'CS 211 - Data Structures & Algorithms', 'subject_code' => 'CS 211', 'program' => 'BSCS', 'section' => 'BSCS 2B', 'join_code' => 'CS211A'],
+    ['name' => 'CC 102 - Computer Programming 2 (OOP)', 'subject_code' => 'CC 102', 'program' => 'BSIT', 'section' => 'BSIT 1A', 'join_code' => 'CC102B'],
 ];
-
 $roomMap = []; // join_code => room_id
 foreach ($rooms as $r) {
     $check = $pdo->prepare('SELECT room_id FROM rooms WHERE join_code = ?');
     $check->execute([$r['join_code']]);
     $id = $check->fetchColumn();
     if (!$id) {
-        $ins = $pdo->prepare('
-            INSERT INTO rooms (created_by, name, subject_code, program, join_code, school_year, semester, year_level, section, institution_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-        ');
-        $ins->execute([
-            $profId, $r['name'], $r['subject_code'], $r['program'], $r['join_code'], $r['school_year'], $r['semester'], $r['year_level'], $r['section']
-        ]);
+        $offering = ensure_offering($pdo, $sectionFor($r['program'], $r['section']), $termId);
+        $pdo->prepare('INSERT INTO rooms (professor_id, offering_id, name, subject_code, join_code) VALUES (?, ?, ?, ?, ?)')
+            ->execute([$profId, $offering, $r['name'], $r['subject_code'], $r['join_code']]);
         $id = $pdo->lastInsertId();
-    } else {
-        $upd = $pdo->prepare('UPDATE rooms SET subject_code = ?, program = ? WHERE room_id = ?');
-        $upd->execute([$r['subject_code'], $r['program'], $id]);
     }
     $roomMap[$r['join_code']] = (int)$id;
 }
 echo "✓ Classrooms created: CS 211 (join code: CS211A) and CC 102 (join code: CC102B)\n";
 
-// 4. Enrollments
-$enrollStmt = $pdo->prepare('INSERT IGNORE INTO enrollments (room_id, student_id) VALUES (?, ?)');
+// 4. Enrollments (approved)
+$enrollStmt = $pdo->prepare("INSERT IGNORE INTO enrollments (room_id, student_id, status, decided_at) VALUES (?, ?, 'active', NOW())");
 foreach (['student1@wmsu.edu.ph', 'student2@wmsu.edu.ph', 'student3@wmsu.edu.ph'] as $email) {
     $enrollStmt->execute([$roomMap['CS211A'], $userMap[$email]]);
 }
@@ -300,40 +251,36 @@ if len(lines) >= 2:
         seen[n] = i
 PY;
 
-$rubricScores1 = json_encode([
-    'correctness' => 60,
-    'efficiency'  => 20,
-    'style'       => 10,
-    'edge_cases'  => 10,
-], JSON_UNESCAPED_SLASHES);
+$rubricScores1 = ['correctness' => 60, 'efficiency' => 20, 'style' => 10, 'edge_cases' => 10];
+[$auto1, $manual1] = rubric_split(rubric_decode($rubricsJson), $rubricScores1);
 
 $subCheck = $pdo->prepare('SELECT submission_id FROM submissions WHERE challenge_id = ? AND student_id = ?');
 $subCheck->execute([$twoSumId, $student1Id]);
 $sub1Id = $subCheck->fetchColumn();
 
 if (!$sub1Id) {
-    $insSub = $pdo->prepare('
-        INSERT INTO submissions (challenge_id, student_id, code, status, final_score, rubric_scores_json, submitted_at)
-        VALUES (?, ?, ?, "reviewed", 100, ?, NOW())
-    ');
-    $insSub->execute([$twoSumId, $student1Id, $solutionCode, $rubricScores1]);
+    // Follows the real lifecycle: submitted -> test results -> review -> reviewed.
+    $pdo->beginTransaction();
+    $pdo->prepare('INSERT INTO submissions (challenge_id, student_id, code, status, submitted_at) VALUES (?, ?, ?, "submitted", NOW())')
+        ->execute([$twoSumId, $student1Id, $solutionCode]);
     $sub1Id = (int)$pdo->lastInsertId();
 
     $tcStmt = $pdo->prepare('SELECT test_case_id FROM test_cases WHERE challenge_id = ?');
     $tcStmt->execute([$twoSumId]);
-    $tcs = $tcStmt->fetchAll(PDO::FETCH_COLUMN);
-
-    $trIns = $pdo->prepare('INSERT INTO test_results (submission_id, test_case_id, passed) VALUES (?, ?, 1)');
-    foreach ($tcs as $tcId) {
-        $trIns->execute([$sub1Id, $tcId]);
+    $trIns = $pdo->prepare('INSERT INTO test_results (submission_id, test_case_id, challenge_id, passed) VALUES (?, ?, ?, 1)');
+    foreach ($tcStmt->fetchAll(PDO::FETCH_COLUMN) as $tcId) {
+        $trIns->execute([$sub1Id, $tcId, $twoSumId]);
     }
 
     $logIns = $pdo->prepare('INSERT INTO activity_logs (submission_id, event_type, event_count) VALUES (?, ?, ?)');
     $logIns->execute([$sub1Id, 'tab_switch', 1]);
     $logIns->execute([$sub1Id, 'window_blur', 1]);
 
-    $revIns = $pdo->prepare('INSERT INTO reviews (submission_id, reviewed_by, feedback) VALUES (?, ?, ?)');
-    $revIns->execute([$sub1Id, $profId, 'Excellent O(n) solution using hash map! Clean implementation and passes all visible and hidden tests.']);
+    $pdo->prepare('INSERT INTO reviews (submission_id, reviewed_by, feedback) VALUES (?, ?, ?)')
+        ->execute([$sub1Id, $profId, 'Excellent O(n) solution using hash map! Clean implementation and passes all visible and hidden tests.']);
+    $pdo->prepare('UPDATE submissions SET status = "reviewed", auto_score = ?, manual_score = ?, final_score = ?, rubric_scores_json = ? WHERE submission_id = ?')
+        ->execute([$auto1, $manual1, min(100, $auto1 + $manual1), json_encode($rubricScores1), $sub1Id]);
+    $pdo->commit();
 }
 
 echo "✓ Submissions, test results, reviews, and anti-cheating telemetry seeded\n";

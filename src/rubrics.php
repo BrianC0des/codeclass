@@ -124,3 +124,18 @@ function rubric_pending_points(array $rubric, string $status): int
     }
     return array_sum(array_map(static fn ($c) => $c['is_auto'] ? 0 : $c['max_points'], $rubric));
 }
+
+/**
+ * Splits criterion scores into [automatic points, manual points] (each 0-100).
+ * Automatic = is_auto criteria scored from test results; manual = professor-scored criteria.
+ */
+function rubric_split(array $rubric, array $scores): array
+{
+    $auto = $manual = 0;
+    foreach ($rubric as $c) {
+        if (isset($scores[$c['id']])) {
+            $c['is_auto'] ? $auto += (int)$scores[$c['id']] : $manual += (int)$scores[$c['id']];
+        }
+    }
+    return [min(100, $auto), min(100, $manual)];
+}

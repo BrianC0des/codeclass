@@ -1,4 +1,4 @@
-// Browser CSV & JSON export and import utilities for CodeRoom
+// Browser CSV & JSON export and CSV import utilities for CodeRoom
 
 function escapeCsvCell(val) {
   if (val === null || val === undefined) return '';
@@ -112,4 +112,27 @@ export function parseCsvText(csvText) {
   }
 
   return results;
+}
+
+// Reads a CSV roster file and returns the same row-object shape as parseCsvText.
+export async function parseCsvFile(file) {
+  return parseCsvText(await file.text());
+}
+
+// Required columns every roster row needs before it is sent to the server. Returns a list of problems, if any.
+export function validateRosterRows(rows, { requireSection = false, requireStudentNumber = true } = {}) {
+  const problems = [];
+  if (!rows.length) {
+    problems.push('The file needs a header row and at least one student.');
+    return problems;
+  }
+  const required = ['first_name', 'last_name', 'email'];
+  if (requireStudentNumber) required.push('student_number');
+  if (requireSection) required.push('section_id');
+  const sample = rows[0];
+  const missingColumns = required.filter((col) => !(col in sample));
+  if (missingColumns.length) {
+    problems.push(`Missing column(s): ${missingColumns.join(', ')}.`);
+  }
+  return problems;
 }

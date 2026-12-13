@@ -372,12 +372,12 @@ Immediate next step: build the auth API in PHP: `/api/register` (students only),
 
 - **1.1 Authentication Hardening (`@wmsu.edu.ph` + 6-Digit OTP + Offline LAN Ready)**:
   - Added `UNIQUE KEY uq_users_student_number (student_number)` and verification/lockout columns (`is_verified`, `otp_code`, `otp_purpose`, `otp_expires_at`, `failed_login_attempts`, `locked_until`) in `db/schema.sql` and migrated via `scripts/migrate_phase1_auth.php`.
-  - Enforced `@wmsu.edu.ph` institutional email and unique Student ID on `POST /api/register`, dispatching a 6-digit OTP (`src/mailer.php`) and verifying via `POST /api/verify-email` (`src/routes/auth_routes.php`).
+  - Historical implementation: enforced institutional email and Student ID with a 6-digit OTP on public registration. Public registration and email verification were later removed by the local-only policy in section 26.
   - Added session fixation protection (`session_regenerate_id(true)`), live DB status verification in `src/auth.php`, and 5-attempt brute-force lockout (`HTTP 429`).
-  - Added 1-click Admin verification override (`POST /api/admin/users/:id/verify`) in `Admin.jsx` (`ManageUsers`) for offline LAN lab sessions, and removed external Google Fonts CDN calls from `frontend/index.html` and `frontend/src/styles.css`.
-- **1.2 Forgot & Reset Password Flow**:
-  - Implemented `POST /api/forgot-password` (verifies `@wmsu.edu.ph` email + matching `student_number` for students, sends 6-digit reset OTP), `POST /api/reset-password`, and `POST /api/change-password`.
-  - Added `VerifyEmail` and 2-step `ForgotPassword` screens in `frontend/src/screens/Auth.jsx` and wired into `frontend/src/App.jsx`.
+  - Historical Phase 1 included a 1-click Admin email-verification override. That legacy override and all email-verification UI/routes were later removed under the local-only student-account policy documented in section 26.
+- **1.2 Forgot & Reset Password Flow (historical)**:
+  - Email OTP password recovery was previously implemented, then disabled for the local-only deployment. Current recovery is administrator-managed; authenticated password change remains available.
+  - The `VerifyEmail` and `ForgotPassword` screens were removed from the current frontend.
 - **Compact High-Density UI (`frontend/src/styles.css`)**:
   - Compacted topbar (`48px`), sidebar (`224px`), main canvas padding (`16px 20px`), cards, tables, and Student IDE height (`calc(100vh - 120px)`).
 
@@ -419,3 +419,86 @@ Full results: `docs/FINAL_VERIFICATION.md`.
 - **Demo accounts** are created only when missing. `php scripts/seed_demo_accounts.php --reset` resets them.
 - **One-time codes:** 5 guesses, never logged. Offline, an admin resets passwords.
 - **Rubrics:** criteria and points lock after the first submission.
+
+
+## 24. Defense-readiness fixes (2026-12-13, branch `design-polish/selective-main`)
+
+- **Account lifecycle:** `users.status` is persisted as `active` / `inactive`. Admins can deactivate and reactivate users from People management. Deactivated users cannot log in; existing sessions are invalidated on their next request. An administrator cannot deactivate their own account.
+- **Administrative audit:** `admin_audit_logs.target_user_id` identifies the affected account. User status changes, profile edits, verification overrides, password resets, and deletions are recorded without storing password values. The target ID intentionally has no cascading foreign key so deletion history remains available.
+- **Institution rules:** suspended institutions cannot create or authenticate accounts. `max_students` is enforced for student creation/import and reactivation; inactive students do not consume an active seat.
+- **Grading history:** test cases cannot be changed after a submission is made, and challenges with submissions cannot be deleted. This protects historical test results and grades from being detached from their original assessment.
+- **Schema reconciliation:** Phase 11 (`scripts/migrate_phase11_account_status_and_integrity.php`) adds account status and audit-target fields, restores the `users` / `rooms` institution foreign keys and indexes, and constrains `challenges.difficulty` to its supported enum. It is idempotent and runs during `coderoom start`; `--dry-run` reports pending changes.
+- **Verification:** API integration suite 63/63; fresh-install/repeated-start suite 14/14; PHP syntax checks passed; frontend Vite production build passed. Existing database was backed up before Phase 11 was applied.
+- **Legacy billing removal:** the unused `subscriptions` table (including its sample billing/license records) is removed by Phase 12 (`scripts/migrate_phase12_remove_subscriptions.php`). The migration is idempotent, supports `--dry-run`, and runs during `coderoom start`; a database backup was created before applying it. Institution records and the administrator's Schools management screen remain because they support account-domain and student-capacity rules, not subscriptions.
+- **Deferred:** Additional lifecycle timestamps for users, rooms, enrollments, challenges, and reviews remain a future schema improvement.
+
+
+## 25. Phase 13 schema/API finalization (2026-12-13, branch `design-polish/selective-main`)
+
+This section supersedes the older institution/tenant, subscription, combined-admin/professor, and legacy academic-term descriptions in sections 2–24. The deployment is one local CodeRoom instance; there is no institutions table, institution_id, subscription model, or multi-tenant access boundary.
+
+### Final product and access model
+- CodeRoom is a local/LAN programming practical and assessment platform. Google Classroom remains the normal channel for ordinary assignments and learning materials.
+- Roles are exactly `admin`, `professor`, and `student`.
+- Admin manages accounts, programs, sections, and academic terms. Admin has no classroom, submission, or grade-content access.
+- Professors own and manage only their own classrooms. Each classroom targets one section offering (section + academic term).
+- Students self-register with a school email and a selected active section. Joining a class creates a pending enrollment; the professor approves or rejects it.
+- Account status (`active`/`inactive`) is separate from enrollment status (`pending`/`active`/`rejected`/`removed`).
+- Admin/professor-created and imported accounts receive a one-time temporary password and must change it at first sign-in. Only password hashes are stored.
+- One submission/attempt per student per challenge. Automated and manual scores are stored separately as `auto_score` and `manual_score`, with `final_score` as their total.
+
+### Phase 13 schema and migration
+- `db/schema.sql` is the clean-install v13 schema: 17 tables, 0 views, 17 triggers, 20 foreign keys, 11 CHECK constraints, and 49 declared primary/unique/secondary key declarations.
+- The schema contains programs, academic_terms, sections, section_offerings, and student_academic_records. It has no institutions table or institution_id columns.
+- `scripts/install_schema.php` installs into an empty database and refuses to run against a non-empty schema.
+- `scripts/migrate_phase13_academic_model.php` upgrades v12 to v13. It is irreversible: institution records and legacy columns are removed. Applying requires `--backup-confirmed`; make and retain a verified database backup first.
+- `./coderoom start` backs up before applying a pending Phase 13 migration and stops if the backup is empty. Do not run the migration or startup upgrade against real data without a deliberate operator-approved backup and maintenance plan.
+
+### API and frontend
+- Public academic lookup: `GET /api/academic-structure`; signed-in term lookup: `GET /api/terms`.
+- Admin endpoints manage programs, sections, terms, users, academic records, account status, verification and temporary-password resets.
+- Classroom creation uses `section_id` and `term_id`; join requests are pending until professor approval. Professors can approve/reject/remove enrollments and import/export rosters.
+- Removed legacy routes: `/api/academic-term`, `/api/institutions`, and `/api/admin/institutions*`.
+- The React app now consumes the v13 academic/account/room shapes, supports forced temporary-password change, displays pending enrollment status, and displays automated/manual/final scores.
+- The API contract is `docs/api/openapi.yaml`.
+- Roster import/export is CSV-only by deliberate scope decision. XLSX is out of scope; do not add a parser or dependency.
+
+### Verification (2026-12-13)
+- Schema tests: 80/80 passed.
+- v12-to-v13 migration tests: 40/40 passed.
+- API integration tests with the Docker grader: 93/93 passed.
+- Fresh install and repeated-start tests: 16/16 passed.
+- Legacy startup order (phases 10–12 then Phase 13 dry run on a v12 fixture): passed.
+- PHP lint: 42 PHP files checked, no syntax errors.
+- Frontend production build: passed.
+- Playwright: 14 passed, 22 skipped (36 total across desktop/tablet/mobile projects); full workflow specs run once on desktop, while screen-fit checks run at all three sizes.
+- OpenAPI YAML parse and `git diff --check`: passed.
+- These tests use throwaway databases (`coderoom_schema_test_*`, `coderoom_schema_upgrade_*`, `coderoom_schema_clean_*`, `coderoom_test`, and `coderoom_install_test`). The real `coderoom` database was not used for these tests.
+- Target lab/LAN acceptance and presentation rehearsal remain unperformed. CSV-only roster handling is the accepted scope; no XLSX work is pending.
+
+## 26. Local-only student account policy (2026-12-14, branch `integration/figma-main-v13`)
+
+The current deployment decision supersedes older notes about public registration, email OTP, cloud demos, or online/local account synchronization:
+
+- CodeRoom is a **local-only LAN application** hosted by the professor/lab computer. Google Classroom remains separate for ordinary assignments and learning materials. There is no online CodeRoom account server and no account synchronization.
+- Public `POST /api/register` is disabled (403). Students do not self-register.
+- Professors create student accounts through their own classroom CSV roster import. Required columns: `first_name`, `last_name`, `email`, `student_number`; `middle_name` and `section_id` are optional.
+- Every newly created student in one import batch receives the same randomly generated temporary password. The password is returned once, only its hash is stored, and each student must change it in the blocking first-login modal before accessing any classroom or assessment.
+- Students sign in locally with Student ID or school email and their password. Normal login, programming, grading, and classroom use do not require internet or Gmail.
+- Email OTP verification and email-based forgot/reset-password routes are disabled. Administrators handle local password resets; reset invalidates existing sessions and forces another password change.
+- Admin creates/manages administrator and professor accounts and academic structure. Admin cannot create, edit, or delete student accounts. Admin retains global student account status and password-reset controls. Professors manage students within their own classrooms, including CSV roster import/export, enrollment approval/rejection, and removal.
+- Roster import validates the Student ID and refuses to associate an existing email with a different Student ID. Existing accounts are not overwritten.
+- No schema migration was needed; v13 `must_change_password` is reused.
+
+### Verification after this policy change
+- `php tests/schema_test.php`: **80 passed, 0 failed**.
+- `php tests/migration_test.php`: **40 passed, 0 failed**.
+- `TMPDIR=$HOME/Work/.cr_tmp/tmp php tests/api_test.php`: **97 passed, 0 failed**, including Docker grader workflows.
+- `TMPDIR=$HOME/Work/.cr_tmp/tmp php tests/install_test.php`: **16 passed, 0 failed**.
+- `TMPDIR=$HOME/Work/.cr_tmp/tmp npm run test:e2e --prefix frontend`: **15 passed, 24 skipped** (39 total; one worker). The professor CSV import, shared temporary password, Student ID login, forced password-change modal, and classroom access path passed on desktop. The expanded two-student batch-password case passed a targeted rerun (1/1). Tablet/mobile screen-fit checks passed; workflow suites are desktop-only.
+- `npm run build --prefix frontend`: passed. Existing CodeMirror chunk-size and npm/Node version warnings remain.
+- PHP lint: **42 files checked, 0 syntax errors**.
+- OpenAPI 3.1 YAML parsed successfully: **56 paths**.
+- `git diff --check`: passed.
+- Tests use throwaway databases including `coderoom_test`; the real `coderoom` database was not modified. No schema migration, commit, push, or deployment was performed.
+- Actual lab/LAN acceptance and academic-defense rehearsal remain outstanding.

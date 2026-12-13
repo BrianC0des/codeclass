@@ -31,7 +31,12 @@ async function request(method, path, body) {
   }
 
   if (!res.ok) {
-    throw new ApiError(data?.error || data?.message || `Request failed (${res.status})`, res.status);
+    const error = new ApiError(data?.error || data?.message || `Request failed (${res.status})`, res.status);
+    error.code = data?.code || null;
+    if (error.code === 'password_change_required') {
+      window.dispatchEvent(new Event('coderoom:password-change-required'));
+    }
+    throw error;
   }
   return data;
 }
@@ -40,6 +45,7 @@ export class ApiError extends Error {
   constructor(message, status) {
     super(message);
     this.status = status;
+    this.code = null;
   }
 }
 
@@ -57,32 +63,17 @@ const roomsChanged = (promise) => promise.then((res) => {
 
 export const api = {
   // Auth & Session
-  register: (payload) => post('/register', payload),
-  verifyEmail: (email, code) => post('/verify-email', { email, code }),
-  resendOtp: (email, purpose = 'verify_email') => post('/resend-otp', { email, purpose }),
-  forgotPassword: (email, student_number = '') => post('/forgot-password', { email, student_number }),
-  resetPassword: (emailOrId, codeOrPassword, new_password) => {
-    if (new_password !== undefined) {
-      return post('/reset-password', { email: emailOrId, code: codeOrPassword, new_password });
-    }
-    return post(`/admin/users/${emailOrId}/reset-password`, { password: codeOrPassword });
-  },
   changePassword: (current_password, new_password) => post('/change-password', { current_password, new_password }),
-  login: (email, password) => post('/login', { email, password }),
+  login: (identifier, password) => post('/login', { identifier, password }),
   logout: () => post('/logout'),
   me: () => get('/me'),
 
   // Dashboards (shape depends on the session role)
   dashboard: () => get('/dashboard'),
 
-  // Academic Term & System Settings
-  academicTerm: () => get('/academic-term'),
-  updateAcademicTerm: (payload) => post('/academic-term', payload),
-
-  // Institutions & Subscriptions (Multi-School Multi-Tenant)
-  getInstitutions: () => get('/institutions'),
-  createInstitution: (payload) => post('/admin/institutions', payload),
-  updateInstitution: (id, payload) => put(`/admin/institutions/${id}`, payload),
+  // Academic structure
+  academicStructure: () => get('/academic-structure'),
+  terms: () => get('/terms'),
 
   // Rooms
   rooms: (params = {}) => {
@@ -134,13 +125,30 @@ export const api = {
   // User Settings
   updateSettings: (payload) => put('/settings', payload),
 
+  // Classroom enrollment and roster
+  enrollments: (roomId, status = '') => get(`/rooms/${roomId}/enrollments${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+  decideEnrollment: (roomId, enrollmentId, action) => post(`/rooms/${roomId}/enrollments/${enrollmentId}`, { action }),
+  rosterImport: (roomId, users) => post(`/rooms/${roomId}/roster/import`, { users }),
+  rosterExport: (roomId) => get(`/rooms/${roomId}/roster/export`),
+
   // Admin
   adminOverview: () => get('/admin/overview'),
   adminUsers: () => get('/admin/users'),
   updateUser: (id, payload) => put(`/admin/users/${id}`, payload),
   importAdminUsers: (users) => post('/admin/users/import', { users }),
-  addProfessor: (payload) => post('/admin/users', payload),
-  verifyUser: (id) => post(`/admin/users/${id}/verify`),
-  adminResetPassword: (id, password) => post(`/admin/users/${id}/reset-password`, { password }),
+  addUser: (payload) => post('/admin/users', payload),
+  setUserStatus: (id, status) => post(`/admin/users/${id}/status`, { status }),
+  adminResetPassword: (id) => request('POST', `/admin/users/${id}/reset-password`),
   removeUser: (id) => del(`/admin/users/${id}`),
+  adminPrograms: () => get('/admin/programs'),
+  createProgram: (payload) => post('/admin/programs', payload),
+  updateProgram: (id, payload) => put(`/admin/programs/${id}`, payload),
+  adminSections: (programId = '') => get(`/admin/sections${programId ? `?program_id=${encodeURIComponent(programId)}` : ''}`),
+  createSection: (payload) => post('/admin/sections', payload),
+  deleteSection: (id) => del(`/admin/sections/${id}`),
+  adminTerms: () => get('/admin/terms'),
+  createTerm: (payload) => post('/admin/terms', payload),
+  setCurrentTerm: (id) => post(`/admin/terms/${id}/current`),
+  closeTerm: (id) => post(`/admin/terms/${id}/close`),
+  userRecords: (id) => get(`/admin/users/${id}/records`),
 };

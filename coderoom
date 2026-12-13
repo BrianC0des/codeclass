@@ -131,21 +131,29 @@ ensure_docker_and_db() {
     echo $r ? "1" : "0";
   ')"
   if [[ "$has_users" == "0" ]]; then
-    # schema.sql drops and recreates the database, so only ever load it into an empty one.
+    # Clean install only into an empty database (scripts/install_schema.php refuses otherwise).
     local table_count
     table_count="$(php -r 'require "src/db.php"; echo count(db()->query("SHOW TABLES")->fetchAll());')"
     if [[ "$table_count" != "0" ]]; then
       echo "[FAIL] The database has tables but no users table. Restore a backup from storage/backups/; nothing was changed."
       exit 1
     fi
-    echo "[..] Importing db/schema.sql..."
-    local db_pass
-    db_pass="$(grep -E '^MYSQL_ROOT_PASSWORD=' .env | cut -d= -f2-)"
-    docker exec -i coderoom-mysql mysql -uroot "-p${db_pass}" coderoom < db/schema.sql
-    echo "[OK] Schema imported"
+    echo "[..] Installing db/schema.sql..."
+    php scripts/install_schema.php
   fi
 
+  # Legacy steps (no-ops once the schema is at version 13).
   php scripts/migrate_phase10_institutions_posts.php
+  php scripts/migrate_phase11_account_status_and_integrity.php
+  php scripts/migrate_phase12_remove_subscriptions.php
+  # Phase 13 is irreversible: back up first, then upgrade. Blocked data stops the start with a report.
+  local phase13
+  phase13="$(php scripts/migrate_phase13_academic_model.php --dry-run)" || { echo "$phase13"; echo "[FAIL] Phase 13 cannot run yet; nothing was changed."; exit 1; }
+  if grep -q '\[DRY RUN\]' <<<"$phase13"; then
+    echo "$phase13"
+    cmd_backup
+    php scripts/migrate_phase13_academic_model.php --backup-confirmed
+  fi
   # Demo accounts first; the fallback admin prints its one-time password only if no admin exists.
   php scripts/seed_demo_accounts.php >/dev/null
   php scripts/seed_default_admin.php
@@ -285,6 +293,10 @@ cmd_backup() {
   echo "[..] Backing up database to ${out}..."
   docker exec coderoom-mysql mysqldump -uroot "-p${db_pass}" --single-transaction --routines --triggers coderoom > "$out"
   chmod 600 "$out"
+  if [[ ! -s "$out" ]]; then
+    echo "[FAIL] Backup ${out} is empty; stopping."
+    exit 1
+  fi
   echo "[OK] Backup saved: ${out} ($(du -h "$out" | cut -f1))"
 }
 

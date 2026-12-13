@@ -21,7 +21,7 @@ const readJson = (key, fallback) => {
   try { return JSON.parse(window.localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
 };
 
-export function ChallengeEditor({ challengeId, go, user, editorSettings, onSettingsChange }) {
+export function ChallengeEditor({ challengeId, go, user, editorSettings }) {
   const { data, error, loading, reload } = useLoad(() => api.challenge(challengeId), [challengeId]);
   const done = data?.submission && data.submission.status !== 'in_progress';
 
@@ -50,10 +50,10 @@ export function ChallengeEditor({ challengeId, go, user, editorSettings, onSetti
       </div></div>
     );
   }
-  return <Workspace key={challengeId} data={data} go={go} user={user} settings={editorSettings} onSettingsChange={onSettingsChange} />;
+  return <Workspace key={challengeId} data={data} go={go} user={user} settings={editorSettings} />;
 }
 
-function Workspace({ data, go, user, settings, onSettingsChange }) {
+function Workspace({ data, go, user, settings }) {
   const askConfirm = useConfirm();
   const { challenge, submission, test_cases: samples, hidden_count: hiddenCount } = data;
   const challengeId = challenge.challenge_id;
@@ -263,14 +263,6 @@ function Workspace({ data, go, user, settings, onSettingsChange }) {
           <div className="ws-tabs">
             <span className="file">{FILES[language]}</span>
             <span className="spacer" />
-            <button
-              className="icon-btn"
-              aria-label={theme === 'dark' ? 'Use light colours' : 'Use dark colours'}
-              title={theme === 'dark' ? 'Use light colours' : 'Use dark colours'}
-              onClick={() => onSettingsChange({ ...settings, editorTheme: theme === 'dark' ? 'light' : 'dark' })}
-            >
-              <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} />
-            </button>
             {term.active
               ? <button className="btn btn-secondary sm" onClick={term.stop}><Icon name="stop" size={14} /> Stop</button>
               : <button className="btn btn-secondary sm" onClick={runProgram} disabled={submitting} title="Ctrl+Enter"><Icon name="play" size={14} /> Run</button>}

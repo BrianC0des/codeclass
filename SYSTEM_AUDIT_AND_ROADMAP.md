@@ -61,10 +61,10 @@ CodeRoom currently suffers from a split personality:
 
 | Vulnerability / Flop | Location | Severity | Description | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **Universal Account Takeover** | `src/routes/auth_routes.php:166` | **CRITICAL** | If an account was verified, hitting `/api/verify-email` with any 6-digit code automatically logged into the account without password check. | **FIXED** (Rejects verified users, forces password login) |
+| **Public Self-Registration Policy Mismatch** | `src/routes/auth_routes.php` | **HIGH** | Self-registration conflicted with the local-only model and professor-managed student provisioning. | **FIXED** (Public `/api/register` now returns 403; professor CSV roster import provisions students) |
 | **Unauthenticated Billing & License Leak** | `src/routes/admin_routes.php:25` | **HIGH** | Subscription and checkout endpoints were placed before `require_admin()` guard, exposing all tenant license keys, receipts, and contact details anonymously. | **FIXED** (Guarded with `require_admin()` and `require_auth()`) |
 | **Submission Room Bypass** | `src/routes/submission_routes.php:105` | **HIGH** | Students could submit code to challenges in rooms they were never enrolled in because `c.room_id` was not checked against enrollments. | **FIXED** (Enrollment check enforced before submission) |
-| **Password Reset OTP Exfiltration** | `src/routes/auth_routes.php:26` | **HIGH** | `issue_user_otp()` returned `dev_otp_hint` in the JSON response whenever SMTP was unconfigured, letting anyone reset any account's password. | **FIXED** (Restricted strictly to offline student registration) |
+| **Password Reset OTP Exfiltration** | `src/routes/auth_routes.php` | **HIGH** | Legacy OTP development hints could expose a reset code when SMTP was unavailable. | **FIXED** (Offline password reset returns HTTP 503 and directs users to administrator-managed reset; no reset code is returned) |
 | **DDL Query on Every Request** | `src/routes/room_routes.php:30` | **PERFORMANCE** | Every request executed `SHOW COLUMNS FROM rooms LIKE 'is_archived'` and an `ALTER TABLE` call at runtime because the schema was incomplete. | **FIXED** (Added `is_archived` to `db/schema.sql` and removed runtime DDL) |
 | **Silent Dry-Run Failures** | `src/routes/challenge_routes.php` & `Student.jsx` | **HIGH** | Backend returned `{results, passed, total}` while frontend expected `{test_results, all_passed, compile_error}`, swallowing all compiler errors. | **FIXED** (Standardized payload & built `ConsoleTerminal.jsx`) |
 | **Frontend Runtime Crash** | `frontend/src/screens/Student.jsx:629` | **MEDIUM** | State was renamed to `terminalResult` but handler called `setDryRunResult()`, crashing React with an unhandled reference error. | **FIXED** (Unified to `dryRunResult`) |
@@ -82,12 +82,11 @@ CodeRoom currently suffers from a split personality:
   * In `offline_mode`: 1-Click "Activate Local Laboratory License" or upload offline `.lic` key.
   * In online mode: 3-step wizard (`[Plan Tier] → [School Info] → [University PO / Payment] → [Receipt & License Key]`).
 
-### 4.2 Student Registration (`Auth.jsx`)
-* **Problem:** 11-field form wall on a single screen. High cognitive load; failure on one field produces multiple errors across the entire form.
-* **Redesign:**
-  * **Step 1: Academic Identity:** First Name, Middle Name, Last Name, Student ID (`2023-01234`), Program, Year Level, Section.
-  * **Step 2: Account Security:** `@school.edu.ph` institutional email, Password, Terms agreement.
-  * **Step 3: Verification:** Clean 6-digit OTP entry card with clear expiration timer.
+### 4.2 Student Account Provisioning (Local-only)
+* Students do not self-register or create online accounts.
+* Professors import the official class roster using CSV with `first_name`, `last_name`, `email`, and `student_number`.
+* All new student accounts in one import batch share one random temporary password; each student must change it in a blocking modal before accessing CodeRoom.
+* Students sign in locally using Student ID or school email. No email OTP or online password recovery is required; administrators handle password resets.
 
 ### 4.3 Professor Challenge Creation (`Professor.jsx`)
 * **Problem:** 2,500px vertical page combining three distinct tasks: Problem specification, Test case design (with AI generator modal), and Multi-criterion Rubrics.
@@ -102,7 +101,7 @@ CodeRoom currently suffers from a split personality:
 
 ### Phase 1: UX Form De-cluttering & Wizardization
 - [x] Refactor `SubscriptionModal.jsx` into a clean 3-step progressive wizard; remove mock CVV/card/e-wallet friction for academic users.
-- [x] Split `Auth.jsx` student registration into 2 guided steps (Academic Info → Credentials & OTP).
+- [x] Replace public registration with professor-managed CSV student provisioning and Student ID/email local login.
 - [x] Convert `CreateChallenge` in `Professor.jsx` from a 2,500px monolith into a clean 3-tab assignment studio (`Specs` | `Test Cases` | `Rubric`).
 
 ### Phase 2: Professor Classroom & Section Controls

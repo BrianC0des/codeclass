@@ -34,8 +34,8 @@ function handle_submission_routes(string $method, string $path): bool
                 json_error('Forbidden', 403);
             }
         } elseif ($user['role'] === 'professor') {
-            $check = $pdo->prepare('SELECT s.submission_id FROM submissions s JOIN challenges c ON c.challenge_id = s.challenge_id JOIN rooms r ON r.room_id = c.room_id WHERE s.submission_id = ? AND r.institution_id = ? AND (r.created_by = ? OR ? = 1) LIMIT 1');
-            $check->execute([$submissionId, (int)($user['institution_id'] ?? 0), $user['user_id'], empty($user['is_admin']) ? 0 : 1]);
+            $check = $pdo->prepare('SELECT s.submission_id FROM submissions s JOIN challenges c ON c.challenge_id = s.challenge_id JOIN rooms r ON r.room_id = c.room_id WHERE s.submission_id = ? AND r.professor_id = ? LIMIT 1');
+            $check->execute([$submissionId, $user['user_id']]);
             if (!$check->fetch()) {
                 json_error('Forbidden', 403);
             }
@@ -138,26 +138,29 @@ function handle_submission_routes(string $method, string $path): bool
 
         $ratio = $testCases !== [] ? $grade['passed_count'] / count($testCases) : 0.0;
         $scores = rubric_auto_scores($challenge['rubrics'], $ratio);
-        $finalScore = min(100, array_sum($scores));
+        [$autoScore] = rubric_split($challenge['rubrics'], $scores);
+        $finalScore = $autoScore; // provisional until the professor reviews the manual criteria
 
+        // Lifecycle in_progress -> submitted -> graded, recorded together (the DB refuses any skipped step).
         $pdo->beginTransaction();
         try {
+            $pdo->prepare('UPDATE submissions SET status = "submitted", submitted_at = ? WHERE submission_id = ? AND status = "in_progress"')
+                ->execute([$submittedAt, $submissionId]);
+            $insRes = $pdo->prepare('INSERT INTO test_results (submission_id, test_case_id, challenge_id, passed) VALUES (?, ?, ?, ?)');
+            foreach ($testCases as $i => $tc) {
+                $insRes->execute([$submissionId, (int)$tc['test_case_id'], $challengeId, !empty($grade['results'][$i]['passed']) ? 1 : 0]);
+            }
             $pdo->prepare('
                 UPDATE submissions
-                SET status = "graded", final_score = ?, rubric_scores_json = ?, compile_error = ?, submitted_at = ?
+                SET status = "graded", auto_score = ?, final_score = ?, rubric_scores_json = ?, compile_error = ?
                 WHERE submission_id = ?
             ')->execute([
+                $autoScore,
                 $finalScore,
                 json_encode($scores, JSON_FORCE_OBJECT),
                 $grade['status'] === 'compile_error' ? $grade['error_message'] : null,
-                $submittedAt,
                 $submissionId,
             ]);
-            $pdo->prepare('DELETE FROM test_results WHERE submission_id = ?')->execute([$submissionId]);
-            $insRes = $pdo->prepare('INSERT INTO test_results (submission_id, test_case_id, passed) VALUES (?, ?, ?)');
-            foreach ($testCases as $i => $tc) {
-                $insRes->execute([$submissionId, (int)$tc['test_case_id'], !empty($grade['results'][$i]['passed']) ? 1 : 0]);
-            }
             $pdo->commit();
         } catch (Throwable $e) {
             $pdo->rollBack();
@@ -185,7 +188,7 @@ function handle_submission_routes(string $method, string $path): bool
 
         // Verify professor ownership
         $stmt = $pdo->prepare('
-            SELECT s.submission_id, s.status, s.final_score, s.rubric_scores_json, r.created_by, r.institution_id, c.rubrics_json
+            SELECT s.submission_id, s.status, s.final_score, s.rubric_scores_json, r.professor_id, c.rubrics_json
             FROM submissions s
             JOIN challenges c ON s.challenge_id = c.challenge_id
             JOIN rooms r ON c.room_id = r.room_id
@@ -215,17 +218,21 @@ function handle_submission_routes(string $method, string $path): bool
         if ($missing !== []) {
             json_error('Score every criterion first. Missing: ' . implode(', ', array_column($missing, 'criterion')) . '.');
         }
-        $finalScore = min(100, array_sum($rubricScores));
+        if (mb_strlen($feedback) > 10000) {
+            json_error('Feedback must be at most 10,000 characters');
+        }
+        [$autoScore, $manualScore] = rubric_split($rubrics, $rubricScores);
+        $finalScore = min(100, $autoScore + $manualScore);
         $rubricScoresJson = json_encode($rubricScores, JSON_FORCE_OBJECT);
 
         $pdo->beginTransaction();
         try {
             $upd = $pdo->prepare('
                 UPDATE submissions
-                SET final_score = ?, rubric_scores_json = ?, status = "reviewed"
+                SET auto_score = ?, manual_score = ?, final_score = ?, rubric_scores_json = ?, status = "reviewed"
                 WHERE submission_id = ?
             ');
-            $upd->execute([$finalScore, $rubricScoresJson, $submissionId]);
+            $upd->execute([$autoScore, $manualScore, $finalScore, $rubricScoresJson, $submissionId]);
 
             $rev = $pdo->prepare('
                 INSERT INTO reviews (submission_id, reviewed_by, feedback)
@@ -238,6 +245,8 @@ function handle_submission_routes(string $method, string $path): bool
             json_response([
                 'success'       => true,
                 'submission_id' => $submissionId,
+                'auto_score'    => $autoScore,
+                'manual_score'  => $manualScore,
                 'final_score'   => $finalScore,
                 'rubric_scores' => $rubricScores,
                 'feedback'      => $feedback,
@@ -262,6 +271,8 @@ function handle_submission_routes(string $method, string $path): bool
                 s.student_id,
                 s.code,
                 s.status,
+                s.auto_score,
+                s.manual_score,
                 s.final_score,
                 s.rubric_scores_json,
                 s.compile_error,
@@ -269,13 +280,11 @@ function handle_submission_routes(string $method, string $path): bool
                 c.deadline,
                 c.room_id,
                 r.name AS room_name,
-                r.section AS room_section,
                 u.student_number,
                 c.title AS challenge_title,
                 c.language,
                 c.rubrics_json,
-                r.created_by AS professor_id,
-                r.institution_id,
+                r.professor_id,
                 CONCAT(u.first_name, " ", u.last_name) AS student_name
             FROM submissions s
             JOIN challenges c ON s.challenge_id = c.challenge_id
@@ -293,8 +302,8 @@ function handle_submission_routes(string $method, string $path): bool
 
         // Access check
         $isStudentOwner = ($user['role'] === 'student' && (int)$sub['student_id'] === (int)$user['user_id']);
-        $isProfessorOwner = ($user['role'] === 'professor' && (int)$sub['professor_id'] === (int)$user['user_id'] && (int)$sub['institution_id'] === (int)($user['institution_id'] ?? 0));
-        $isAdmin = !empty($user['is_admin']) && (int)$sub['institution_id'] === (int)($user['institution_id'] ?? 0);
+        $isProfessorOwner = ($user['role'] === 'professor' && (int)$sub['professor_id'] === (int)$user['user_id']);
+        $isAdmin = false; // admins never see submissions
 
         if (!$isStudentOwner && !$isProfessorOwner && !$isAdmin) {
             json_error('Forbidden', 403);
@@ -373,28 +382,28 @@ function handle_submission_routes(string $method, string $path): bool
         $language   = trim($_GET['language'] ?? '');
         $status     = trim($_GET['status'] ?? '');
         $roomId     = (int)($_GET['room_id'] ?? 0);
-        $schoolYear = trim($_GET['school_year'] ?? '');
-        $semester   = trim($_GET['semester'] ?? '');
-        $yearLevel  = trim($_GET['year_level'] ?? '');
-        $section    = trim($_GET['section'] ?? '');
-        $program    = trim($_GET['program'] ?? '');
+        $termId     = (int)($_GET['term_id'] ?? 0);
+        $sectionId  = (int)($_GET['section_id'] ?? 0);
 
         $query = '
             SELECT 
                 s.submission_id,
                 CONCAT(u.first_name, " ", u.last_name) AS student_name,
-                u.program AS student_program,
+                u.student_number,
                 c.title AS challenge_title,
                 c.language,
+                r.room_id,
                 r.name AS room_name,
-                r.program AS room_program,
                 r.subject_code,
-                r.school_year,
-                r.semester,
-                r.year_level,
-                r.section,
+                t.term_id,
+                t.school_year,
+                t.semester,
+                sec.section_id,
+                CONCAT(p.code, " ", sec.name) AS section_label,
                 s.submitted_at,
                 s.status,
+                s.auto_score,
+                s.manual_score,
                 s.final_score,
                 (s.submitted_at > c.deadline) AS is_late,
                 (SELECT COUNT(*) FROM test_results tr WHERE tr.submission_id = s.submission_id) AS total_count,
@@ -403,10 +412,14 @@ function handle_submission_routes(string $method, string $path): bool
             JOIN challenges c ON s.challenge_id = c.challenge_id
             JOIN rooms r ON c.room_id = r.room_id
             JOIN users u ON s.student_id = u.user_id
-            WHERE r.institution_id = ? AND (r.created_by = ? OR ? = 1)
+            JOIN section_offerings o ON o.offering_id = r.offering_id
+            JOIN sections sec ON sec.section_id = o.section_id
+            JOIN programs p ON p.program_id = sec.program_id
+            JOIN academic_terms t ON t.term_id = o.term_id
+            WHERE r.professor_id = ?
               AND s.status != "in_progress"
         ';
-        $params = [(int)($user['institution_id'] ?? 0), $user['user_id'], empty($user['is_admin']) ? 0 : 1];
+        $params = [$user['user_id']];
 
         if ($roomId > 0) {
             $query .= ' AND r.room_id = ?';
@@ -420,26 +433,13 @@ function handle_submission_routes(string $method, string $path): bool
             $query .= ' AND s.status = ?';
             $params[] = $status;
         }
-        if ($schoolYear !== '') {
-            $query .= ' AND r.school_year = ?';
-            $params[] = $schoolYear;
+        if ($termId > 0) {
+            $query .= ' AND t.term_id = ?';
+            $params[] = $termId;
         }
-        if ($semester !== '') {
-            $query .= ' AND r.semester = ?';
-            $params[] = $semester;
-        }
-        if ($yearLevel !== '') {
-            $query .= ' AND r.year_level = ?';
-            $params[] = $yearLevel;
-        }
-        if ($section !== '') {
-            $query .= ' AND r.section = ?';
-            $params[] = $section;
-        }
-        if ($program !== '') {
-            $query .= ' AND (r.program = ? OR u.program = ?)';
-            $params[] = $program;
-            $params[] = $program;
+        if ($sectionId > 0) {
+            $query .= ' AND sec.section_id = ?';
+            $params[] = $sectionId;
         }
 
         $query .= ' ORDER BY s.submitted_at DESC';

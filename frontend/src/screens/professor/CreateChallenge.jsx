@@ -35,7 +35,6 @@ function Builder({ existing, room, others, students, go, settings }) {
     starter_code: old?.starter_code || '',
     starts_at: fromMysql(old?.starts_at),
     deadline: fromMysql(old?.deadline) || at(7, 23, 59),
-    target_section: old?.target_section || 'ALL',
   });
   const [useStarter, setUseStarter] = useState(!!old?.starter_code);
   const [cases, setCases] = useState(() => (existing ? existing.test_cases.map((t) => newCase(t)) : [newCase()]));
@@ -133,20 +132,19 @@ function Builder({ existing, room, others, students, go, settings }) {
       else await api.createChallenge({ ...body, room_id: room.room_id });
       leaveGuard.message = '';
       setDirty(false);
-      go('prof-room', { roomId: room.room_id });
+      go('prof-room', { roomId: room.room_id, tab: 'classwork' });
     } catch (err) {
       setError(err.message);
       setBusy(false);
     }
   };
 
-  const sections = [...new Set([...students.map((x) => x.section), f.target_section !== 'ALL' && f.target_section].filter(Boolean))];
   const hidden = cases.filter((c) => Number(c.is_hidden)).length;
   const noAuto = !rubric.some((c) => c.is_auto);
 
   return (
     <>
-      <button className="back-link" onClick={() => go('prof-room', { roomId: room.room_id })}>{room.name}</button>
+      <button className="back-link" onClick={() => go('prof-room', { roomId: room.room_id, tab: 'classwork' })}>{room.name}</button>
       <PageHead title={old ? 'Edit challenge' : 'New challenge'} />
       {existing?.submission_count > 0 && (
         <Alert kind="warning">
@@ -195,14 +193,6 @@ function Builder({ existing, room, others, students, go, settings }) {
             <Field label="Opens" optional hint={f.starts_at ? `Students cannot read it before ${fmtDate(f.starts_at)}.` : 'Opens as soon as you post it.'}>
               <input type="datetime-local" value={f.starts_at} onChange={set('starts_at')} />
             </Field>
-            {sections.length > 0 && (
-              <Field label="For">
-                <select value={f.target_section} onChange={set('target_section')}>
-                  <option value="ALL">Everyone in the class</option>
-                  {sections.map((x) => <option key={x} value={x}>Section {x} only</option>)}
-                </select>
-              </Field>
-            )}
           </div></aside>
         </div>
       )}

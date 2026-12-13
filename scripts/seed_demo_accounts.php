@@ -2,7 +2,6 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../src/db.php';
-require_once __DIR__ . '/../src/institutions.php';
 
 umask(0077);
 
@@ -14,11 +13,11 @@ $credentialPath = $root . '/.demo-credentials.json';
 $handoutPath = $root . '/DEMO-ACCOUNTS.md';
 
 $accounts = [
-    'admin' => ['email' => 'admin@wmsu.edu.ph', 'first_name' => 'System', 'last_name' => 'Admin', 'role' => 'professor', 'is_admin' => 1],
-    'professor' => ['email' => 'prof@wmsu.edu.ph', 'first_name' => 'Demo', 'last_name' => 'Professor', 'role' => 'professor', 'is_admin' => 0],
-    'student1' => ['email' => 'student1@wmsu.edu.ph', 'first_name' => 'Demo', 'last_name' => 'Student 1', 'role' => 'student', 'is_admin' => 0],
-    'student2' => ['email' => 'student2@wmsu.edu.ph', 'first_name' => 'Demo', 'last_name' => 'Student 2', 'role' => 'student', 'is_admin' => 0],
-    'student3' => ['email' => 'student3@wmsu.edu.ph', 'first_name' => 'Demo', 'last_name' => 'Student 3', 'role' => 'student', 'is_admin' => 0],
+    'admin' => ['email' => 'admin@wmsu.edu.ph', 'first_name' => 'System', 'last_name' => 'Admin', 'role' => 'admin'],
+    'professor' => ['email' => 'prof@wmsu.edu.ph', 'first_name' => 'Demo', 'last_name' => 'Professor', 'role' => 'professor'],
+    'student1' => ['email' => 'student1@wmsu.edu.ph', 'first_name' => 'Demo', 'last_name' => 'Student 1', 'role' => 'student'],
+    'student2' => ['email' => 'student2@wmsu.edu.ph', 'first_name' => 'Demo', 'last_name' => 'Student 2', 'role' => 'student'],
+    'student3' => ['email' => 'student3@wmsu.edu.ph', 'first_name' => 'Demo', 'last_name' => 'Student 3', 'role' => 'student'],
 ];
 
 $credentials = null;
@@ -58,18 +57,14 @@ if ($credentials === null) {
 chmod($credentialPath, 0600);
 
 $pdo = db();
-$institution = resolve_institution_id($pdo, 'demo@wmsu.edu.ph');
-if ($institution === null) {
-    throw new RuntimeException('No institution is registered for wmsu.edu.ph.');
-}
 
 $insert = 'INSERT INTO users
-        (institution_id, first_name, last_name, email, password_hash, role, is_admin, is_verified)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 1)';
+        (first_name, last_name, email, password_hash, role, is_verified)
+     VALUES (?, ?, ?, ?, ?, 1)';
 if ($reset) {
     $insert .= ' ON DUPLICATE KEY UPDATE
-        institution_id = VALUES(institution_id), first_name = VALUES(first_name), last_name = VALUES(last_name),
-        password_hash = VALUES(password_hash), role = VALUES(role), is_admin = VALUES(is_admin),
+        first_name = VALUES(first_name), last_name = VALUES(last_name),
+        password_hash = VALUES(password_hash), role = VALUES(role), must_change_password = 0, status = "active",
         is_verified = 1, failed_login_attempts = 0, locked_until = NULL,
         otp_code = NULL, otp_purpose = NULL, otp_expires_at = NULL';
 }
@@ -85,13 +80,11 @@ try {
         $hash = $find->fetchColumn();
         if ($hash === false || $reset) {
             $stmt->execute([
-                $institution,
                 $account['first_name'],
                 $account['last_name'],
                 $account['email'],
                 password_hash($credentials[$key]['password'], PASSWORD_DEFAULT),
                 $account['role'],
-                $account['is_admin'],
             ]);
             $created += $hash === false ? 1 : 0;
             $usable[$key] = true;
