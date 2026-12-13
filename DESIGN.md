@@ -24,16 +24,16 @@ rounded: { control: "6px", panel: "8px", dialog: "12px" }
 
 ## Product character
 
-CodeRoom is a serious university coding environment used for hours at a time. It combines the organizational clarity of a classroom tool with the density and precision of a developer tool. The interface is quiet, direct and task-led. It does not use decorative gradients, glass effects, oversized statistics or multicolored cards.
+CodeRoom is an **academic code studio**: focused enough for long lab sessions, but distinctive enough to feel like a real product rather than a generic school dashboard. Deep ink anchors navigation and high-attention teaching surfaces; electric indigo marks momentum and interaction. Large classroom banners, code-derived details and layered surfaces establish identity without competing with the editor.
 
 ## Foundations
 
 ### Color
 
 - Indigo is the brand and interaction color. It marks primary actions, links, focus, active tabs and selected navigation.
-- The dark navy sidebar anchors the product identity. Content surfaces remain neutral and bright.
+- The deep-ink sidebar anchors the product identity. Classroom banners and compact summary surfaces may also use deep ink to create hierarchy; content surfaces remain neutral and bright.
 - Green, amber and red communicate only success, waiting/risk and failure. A word or icon always accompanies the color.
-- Page backgrounds use `#F6F7F9`; working surfaces use white. Borders, not heavy shadows, establish most structure.
+- Page backgrounds use a cool `#F3F4F9`; working surfaces use white. Persistent cards use a low-contrast ring and soft ambient shadow so they separate from the canvas without looking elevated like dialogs.
 
 ### Typography
 
@@ -46,9 +46,9 @@ CodeRoom is a serious university coding environment used for hours at a time. It
 ### Spacing and shape
 
 - Spacing scale: 4, 8, 12, 16, 20, 24, 32 and 40px.
-- Controls use a 6px radius, panels 8px and dialogs 12px.
+- Controls use an 8px radius, panels 12–14px and dialogs 12px. Classroom banners use 18px.
 - Controls are at least 38px high on desktop and 44px on narrow/touch layouts.
-- Shadows are reserved for floating menus and dialogs. Persistent panels use a subtle border.
+- Shadows are strongest on floating menus and dialogs. Persistent feature cards may use a restrained layered shadow; dense tables and lists stay structurally flat.
 
 ## Application shell
 
@@ -58,6 +58,7 @@ CodeRoom is a serious university coding environment used for hours at a time. It
 - Professor navigation: Classes, Submissions, Archived classes, Settings.
 - Administrator navigation: Overview, People, Schools, Settings.
 - Below 900px the sidebar becomes a modal drawer. The top bar remains visible and provides the menu trigger and current context.
+- Active navigation uses a filled indigo state, not only an edge marker. The product mark and active state are the strongest color moments in the shell.
 
 ## Classroom architecture
 
@@ -70,12 +71,14 @@ Every classroom uses the same mental model:
 
 Professors also have **Live monitor**, because it is an active lab-management tool rather than course content.
 
+The classroom header is a deep-ink banner containing class identity, supported actions and classroom tabs. It is the visual anchor that distinguishes a class workspace from a generic settings or administration page.
+
 ## Workflow priorities
 
 - Student home: due next, missing work, classes, recently graded work.
 - Professor home: submissions waiting for review, class activity summary, managed classes.
 - Administrator: actionable people and school management before aggregate counts.
-- Lists are preferred for work and classes; tables are used when users need to compare records.
+- Lists are preferred for work; classes use branded cards because they are destinations and benefit from stronger recognition. Tables are used when users need to compare records.
 
 ## Coding workspace
 
@@ -87,7 +90,7 @@ Professors also have **Live monitor**, because it is an active lab-management to
 
 ## Components and states
 
-- Primary buttons are indigo, secondary buttons are white with a neutral border, and destructive buttons are red.
+- Primary buttons are indigo, secondary buttons are white with a neutral border, and destructive buttons are red. On deep-ink banners, the primary action inverts to white.
 - Focus uses a visible 2px indigo ring.
 - Tabs use an indigo underline and do not rely on color alone; active state is also conveyed by placement and weight.
 - Empty states explain the surface and offer one supported next action where one exists.
@@ -104,6 +107,7 @@ Professors also have **Live monitor**, because it is an active lab-management to
 ## Do not
 
 - Add unsupported settings, analytics, notifications or assignment types.
-- Use gradients, glassmorphism, rainbow status cards, icon tiles or decorative charts.
+- Use glassmorphism, rainbow status cards, icon tiles or decorative charts.
+- Add decoration that does not reinforce the code-studio identity or content hierarchy.
 - Load fonts, icons or images from a CDN.
 - trade editor space for decorative product chrome.

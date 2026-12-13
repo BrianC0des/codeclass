@@ -462,11 +462,11 @@ export function Paginated({ items, pageSize = 10, children }) {
   );
 }
 
-export function PageHead({ title, subtitle, children }) {
+export function PageHead({ title, titleId, subtitle, children }) {
   return (
     <div className="page-head">
       <div>
-        <h1>{title}</h1>
+        <h1 id={titleId}>{title}</h1>
         {subtitle && <p className="page-description">{subtitle}</p>}
       </div>
       {children && <div className="page-head-actions">{children}</div>}

@@ -19,12 +19,14 @@ export function StudentRoomView({ roomId, tab = 'stream', go }) {
 
   return (
     <>
-      <PageHead title={room.name} subtitle={[room.subject_code, room.section, `Taught by ${room.professor_name}`].filter(Boolean).join(' · ')} />
-      <div className="tabs">
-        {tabs.map(([key, label, count]) => (
-          <button key={key} className={currentTab === key ? 'active' : ''} aria-pressed={currentTab === key} onClick={() => go('student-room', { roomId, tab: key })}>{label} <span>{count}</span></button>
-        ))}
-      </div>
+      <section className="classroom-hero" aria-labelledby="classroom-title">
+        <PageHead title={room.name} titleId="classroom-title" subtitle={[room.subject_code, room.section, `Taught by ${room.professor_name}`].filter(Boolean).join(' · ')} />
+        <div className="tabs classroom-tabs">
+          {tabs.map(([key, label, count]) => (
+            <button key={key} className={currentTab === key ? 'active' : ''} aria-pressed={currentTab === key} onClick={() => go('student-room', { roomId, tab: key })}>{label} <span>{count}</span></button>
+          ))}
+        </div>
+      </section>
       {currentTab === 'stream' && <Posts roomId={roomId} posts={posts} />}
       {currentTab === 'classwork' && <WorkList items={challenges} go={go} empty={<Empty title="No classwork yet">Coding challenges appear here when your professor posts them.</Empty>} />}
       {currentTab === 'people' && (
