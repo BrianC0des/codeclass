@@ -12,6 +12,8 @@ function ProfHome({ go, term, archivedView = false }) {
   const [creating, setCreating] = useState(false);
   const [problem, setProblem] = useState('');
   const rooms = list(data, 'rooms').filter((r) => isArchived(r) === archivedView);
+  const showSummary = !archivedView && dash && rooms.length > 0
+    && ([dash.students, dash.submissions, dash.pending_count].some((value) => Number(value) > 0) || dash.average_score != null);
 
   const act = async (fn, room) => {
     try { if (await fn(askConfirm, room)) { setProblem(''); reload(); } } catch (err) { setProblem(err.message); }
@@ -42,7 +44,7 @@ function ProfHome({ go, term, archivedView = false }) {
         </section>
       )}
       {loading ? <Loading /> : !error && (
-        <div className={!archivedView && dash && rooms.length > 0 ? 'classes-overview' : undefined}>
+        <div className={showSummary ? 'classes-overview' : undefined}>
           <section className="dashboard-section">
             {!archivedView && <div className="section-title"><div><h2>Your classes</h2><p>Classrooms you currently teach.</p></div></div>}
             <ClassList
@@ -62,7 +64,7 @@ function ProfHome({ go, term, archivedView = false }) {
                 : <Empty title="Create your first class">Students join with the code you get, then you can post challenges.</Empty>}
             />
           </section>
-          {!archivedView && dash && rooms.length > 0 && (
+          {showSummary && (
             <aside className="dashboard-summary" aria-label="Teaching summary">
               <div className="section-title"><div><h2>At a glance</h2><p>Across your current classes.</p></div></div>
               <Figures items={[
