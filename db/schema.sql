@@ -181,6 +181,18 @@ CREATE TABLE room_posts (
   CONSTRAINT fk_post_user FOREIGN KEY (author_id) REFERENCES users (user_id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+CREATE TABLE room_post_comments (
+  comment_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  post_id    INT UNSIGNED NOT NULL,
+  author_id  INT UNSIGNED NOT NULL,
+  body       VARCHAR(1000) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (comment_id),
+  KEY idx_post_comments (post_id, comment_id),
+  CONSTRAINT fk_comment_post FOREIGN KEY (post_id) REFERENCES room_posts (post_id) ON DELETE CASCADE,
+  CONSTRAINT fk_comment_user FOREIGN KEY (author_id) REFERENCES users (user_id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 CREATE TABLE admin_audit_logs (
   log_id     INT UNSIGNED NOT NULL AUTO_INCREMENT,
   admin_id   INT UNSIGNED NOT NULL,

@@ -27,15 +27,40 @@ function generate_join_code(PDO $pdo): string
     throw new RuntimeException('Failed to generate unique join code');
 }
 
-function room_posts(PDO $pdo, int $roomId): array
+function room_posts(PDO $pdo, int $roomId, array $viewer): array
 {
     $stmt = $pdo->prepare('
-        SELECT p.post_id, p.body, p.created_at, CONCAT(u.first_name, " ", u.last_name) AS author
+        SELECT p.post_id, p.author_id, p.body, p.created_at, CONCAT(u.first_name, " ", u.last_name) AS author
         FROM room_posts p JOIN users u ON u.user_id = p.author_id
         WHERE p.room_id = ? ORDER BY p.post_id DESC LIMIT 100
     ');
     $stmt->execute([$roomId]);
-    return $stmt->fetchAll();
+    $posts = $stmt->fetchAll();
+    if (!$posts) {
+        return [];
+    }
+
+    $comments = $pdo->prepare('
+        SELECT c.comment_id, c.post_id, c.author_id, c.body, c.created_at,
+               CONCAT(u.first_name, " ", u.last_name) AS author
+        FROM room_post_comments c
+        JOIN room_posts p ON p.post_id = c.post_id
+        JOIN users u ON u.user_id = c.author_id
+        WHERE p.room_id = ?
+        ORDER BY c.comment_id ASC
+    ');
+    $comments->execute([$roomId]);
+    $byPost = [];
+    $canModerate = ($viewer['role'] ?? '') === 'professor';
+    foreach ($comments->fetchAll() as $comment) {
+        $comment['can_delete'] = $canModerate || (int)$comment['author_id'] === (int)$viewer['user_id'];
+        $byPost[(int)$comment['post_id']][] = $comment;
+    }
+    foreach ($posts as &$post) {
+        $post['comments'] = $byPost[(int)$post['post_id']] ?? [];
+    }
+    unset($post);
+    return $posts;
 }
 
 function managed_room(PDO $pdo, array $user, int $roomId): array
@@ -47,6 +72,29 @@ function managed_room(PDO $pdo, array $user, int $roomId): array
         json_error('Room not found', 404);
     }
     if (!is_room_manager($user, $room)) {
+        json_error('Forbidden. You do not manage this room.', 403);
+    }
+    return $room;
+}
+
+function member_room(PDO $pdo, array $user, int $roomId): array
+{
+    $stmt = $pdo->prepare('SELECT room_id, created_by, institution_id FROM rooms WHERE room_id = ?');
+    $stmt->execute([$roomId]);
+    $room = $stmt->fetch();
+    if (!$room) {
+        json_error('Room not found', 404);
+    }
+    if ((int)$room['institution_id'] !== (int)($user['institution_id'] ?? 0)) {
+        json_error('Forbidden. This room belongs to another institution.', 403);
+    }
+    if (($user['role'] ?? '') === 'student') {
+        $enrollment = $pdo->prepare('SELECT 1 FROM enrollments WHERE room_id = ? AND student_id = ?');
+        $enrollment->execute([$roomId, $user['user_id']]);
+        if (!$enrollment->fetchColumn()) {
+            json_error('You are not enrolled in this room', 403);
+        }
+    } elseif (!is_room_manager($user, $room)) {
         json_error('Forbidden. You do not manage this room.', 403);
     }
     return $room;
@@ -474,7 +522,7 @@ function handle_room_routes(string $method, string $path): bool
                 'room'       => $room,
                 'challenges' => $challenges,
                 'students'   => $students,
-                'posts'      => room_posts($pdo, $roomId),
+                'posts'      => room_posts($pdo, $roomId, $user),
             ]);
             return true;
         }
@@ -518,7 +566,7 @@ function handle_room_routes(string $method, string $path): bool
             'room'       => $room,
             'challenges' => $challenges,
             'students'   => $students,
-            'posts'      => room_posts($pdo, $roomId),
+            'posts'      => room_posts($pdo, $roomId, $user),
         ]);
         return true;
     }
@@ -532,7 +580,7 @@ function handle_room_routes(string $method, string $path): bool
             json_error('Write an announcement of up to 5,000 characters.');
         }
         $pdo->prepare('INSERT INTO room_posts (room_id, author_id, body) VALUES (?, ?, ?)')->execute([$room['room_id'], $user['user_id'], $text]);
-        json_response(['posts' => room_posts($pdo, (int)$room['room_id'])], 201);
+        json_response(['posts' => room_posts($pdo, (int)$room['room_id'], $user)], 201);
     }
 
     // DELETE /api/rooms/:id/posts/:postId
@@ -540,7 +588,48 @@ function handle_room_routes(string $method, string $path): bool
         $user = require_role('professor');
         $room = managed_room($pdo, $user, (int)$m[1]);
         $pdo->prepare('DELETE FROM room_posts WHERE post_id = ? AND room_id = ?')->execute([(int)$m[2], $room['room_id']]);
-        json_response(['posts' => room_posts($pdo, (int)$room['room_id'])]);
+        json_response(['posts' => room_posts($pdo, (int)$room['room_id'], $user)]);
+    }
+
+    // POST /api/rooms/:id/posts/:postId/comments
+    if ($method === 'POST' && preg_match('#^/api/rooms/(\d+)/posts/(\d+)/comments$#', $path, $m)) {
+        $user = require_auth();
+        $room = member_room($pdo, $user, (int)$m[1]);
+        $postId = (int)$m[2];
+        $post = $pdo->prepare('SELECT 1 FROM room_posts WHERE post_id = ? AND room_id = ?');
+        $post->execute([$postId, $room['room_id']]);
+        if (!$post->fetchColumn()) {
+            json_error('Announcement not found', 404);
+        }
+        $text = trim((string)(read_json()['body'] ?? ''));
+        if ($text === '' || mb_strlen($text) > 1000) {
+            json_error('Write a comment of up to 1,000 characters.');
+        }
+        $pdo->prepare('INSERT INTO room_post_comments (post_id, author_id, body) VALUES (?, ?, ?)')
+            ->execute([$postId, $user['user_id'], $text]);
+        json_response(['posts' => room_posts($pdo, (int)$room['room_id'], $user)], 201);
+    }
+
+    // DELETE /api/rooms/:id/posts/:postId/comments/:commentId
+    if ($method === 'DELETE' && preg_match('#^/api/rooms/(\d+)/posts/(\d+)/comments/(\d+)$#', $path, $m)) {
+        $user = require_auth();
+        $room = member_room($pdo, $user, (int)$m[1]);
+        $comment = $pdo->prepare('
+            SELECT c.comment_id, c.author_id
+            FROM room_post_comments c
+            JOIN room_posts p ON p.post_id = c.post_id
+            WHERE c.comment_id = ? AND c.post_id = ? AND p.room_id = ?
+        ');
+        $comment->execute([(int)$m[3], (int)$m[2], $room['room_id']]);
+        $found = $comment->fetch();
+        if (!$found) {
+            json_error('Comment not found', 404);
+        }
+        if ((int)$found['author_id'] !== (int)$user['user_id'] && !is_room_manager($user, $room)) {
+            json_error('You can only delete your own comments.', 403);
+        }
+        $pdo->prepare('DELETE FROM room_post_comments WHERE comment_id = ?')->execute([$found['comment_id']]);
+        json_response(['posts' => room_posts($pdo, (int)$room['room_id'], $user)]);
     }
 
     // GET /api/rooms/:id/challenges/export (full challenges, in the format the importer reads)

@@ -1,6 +1,6 @@
 <?php
 /**
- * Phase 10: repair split tenants, add class announcements and stored compile errors.
+ * Phase 10: repair split tenants, add class announcements/comments and stored compile errors.
  * Idempotent. Pass --dry-run to only report what would move.
  */
 declare(strict_types=1);
@@ -27,6 +27,18 @@ if (!$dry) {
           KEY idx_posts_room (room_id, post_id),
           CONSTRAINT fk_post_room FOREIGN KEY (room_id) REFERENCES rooms (room_id) ON DELETE CASCADE,
           CONSTRAINT fk_post_user FOREIGN KEY (author_id) REFERENCES users (user_id) ON DELETE CASCADE
+        ) ENGINE=InnoDB');
+    $pdo->exec('
+        CREATE TABLE IF NOT EXISTS room_post_comments (
+          comment_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+          post_id    INT UNSIGNED NOT NULL,
+          author_id  INT UNSIGNED NOT NULL,
+          body       VARCHAR(1000) NOT NULL,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (comment_id),
+          KEY idx_post_comments (post_id, comment_id),
+          CONSTRAINT fk_comment_post FOREIGN KEY (post_id) REFERENCES room_posts (post_id) ON DELETE CASCADE,
+          CONSTRAINT fk_comment_user FOREIGN KEY (author_id) REFERENCES users (user_id) ON DELETE CASCADE
         ) ENGINE=InnoDB');
     // A default of 1 silently files new rows under whichever school was inserted first.
     $pdo->exec('ALTER TABLE users ALTER COLUMN institution_id DROP DEFAULT');

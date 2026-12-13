@@ -101,6 +101,15 @@ ok('student cannot post', $s === 403);
 $prof->call('POST', "/rooms/{$room['room_id']}/posts", ['body' => 'Quiz on Friday']);
 [, $b] = $stu->call('GET', "/rooms/{$room['room_id']}");
 ok('student reads a saved announcement', ($b['posts'][0]['body'] ?? '') === 'Quiz on Friday', $b['posts'] ?? null);
+$postId = $b['posts'][0]['post_id'];
+[$s] = $stu->call('POST', "/rooms/{$room['room_id']}/posts/$postId/comments", ['body' => 'Will this cover stacks?']);
+[, $b] = $prof->call('GET', "/rooms/{$room['room_id']}");
+$comment = $b['posts'][0]['comments'][0] ?? [];
+ok('student comments are visible to the class', $s === 201 && ($comment['body'] ?? '') === 'Will this cover stacks?', $b['posts'][0] ?? null);
+[$s] = $other->call('POST', "/rooms/{$room['room_id']}/posts/$postId/comments", ['body' => 'outsider']);
+ok('student outside the class cannot comment', $s === 403);
+[$s] = $stu->call('DELETE', "/rooms/{$room['room_id']}/posts/$postId/comments/{$comment['comment_id']}");
+ok('student can delete their own comment', $s === 200);
 
 echo "Challenges and rubrics\n";
 $rubric = [

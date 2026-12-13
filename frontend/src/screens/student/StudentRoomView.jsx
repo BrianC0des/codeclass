@@ -3,8 +3,8 @@ import { Alert, Empty, Loading, PageHead, useLoad } from '../../components.jsx';
 import { Posts } from '../../components/Posts.jsx';
 import { WorkList } from './shared.jsx';
 
-export function StudentRoomView({ roomId, tab = 'stream', go }) {
-  const { data, error, loading } = useLoad(() => api.room(roomId), [roomId]);
+export function StudentRoomView({ roomId, tab = 'stream', go, user }) {
+  const { data, error, loading, reload } = useLoad(() => api.room(roomId), [roomId]);
   if (loading) return <Loading />;
   if (error) return <Alert>{error}</Alert>;
   const { room, challenges, students, posts } = data;
@@ -27,7 +27,7 @@ export function StudentRoomView({ roomId, tab = 'stream', go }) {
           <button key={key} className={currentTab === key ? 'active' : ''} aria-pressed={currentTab === key} onClick={() => go('student-room', { roomId, tab: key })}>{label} <span>{count}</span></button>
         ))}
       </div>
-      {currentTab === 'stream' && <Posts roomId={roomId} posts={posts} author={room.professor_name} />}
+      {currentTab === 'stream' && <Posts roomId={roomId} posts={posts} viewer={`${user.first_name} ${user.last_name}`} onChanged={reload} />}
       {currentTab === 'classwork' && <WorkList items={challenges} go={go} empty={<Empty title="No classwork yet">Coding challenges appear here when your professor posts them.</Empty>} />}
       {currentTab === 'people' && (
         <ul className="panel list" style={{ maxWidth: 620 }}>

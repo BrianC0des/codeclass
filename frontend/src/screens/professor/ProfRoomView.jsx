@@ -8,7 +8,7 @@ import { deleteClass, toggleArchive } from './roomActions.js';
 
 const fileName = (room, what) => `${room.name.replace(/[^\w-]+/g, '_')}_${what}`;
 
-export function ProfRoomView({ roomId, tab = 'stream', go }) {
+export function ProfRoomView({ roomId, tab = 'stream', go, user }) {
   const askConfirm = useConfirm();
   const { data, error, loading, reload } = useLoad(() => api.room(roomId), [roomId]);
   const [dialog, setDialog] = useState('');
@@ -56,7 +56,7 @@ export function ProfRoomView({ roomId, tab = 'stream', go }) {
       </div>
       {notice && <Alert kind={notice[0]}>{notice[1]}</Alert>}
 
-      {currentTab === 'stream' && <Posts roomId={room.room_id} posts={posts} canPost author={room.professor_name} onChanged={reload} />}
+      {currentTab === 'stream' && <Posts roomId={room.room_id} posts={posts} canPost author={room.professor_name} viewer={`${user.first_name} ${user.last_name}`} onChanged={reload} />}
       {currentTab === 'classwork' && (
         <div className="panel">
           {challenges.length === 0 ? <Empty title="No challenges yet">Post one and students see it right away, or at the opening time you set.</Empty> : (

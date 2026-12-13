@@ -120,6 +120,8 @@ export const api = {
   // Announcements
   createPost: (roomId, body) => post(`/rooms/${roomId}/posts`, { body }),
   deletePost: (roomId, postId) => del(`/rooms/${roomId}/posts/${postId}`),
+  createPostComment: (roomId, postId, body) => post(`/rooms/${roomId}/posts/${postId}/comments`, { body }),
+  deletePostComment: (roomId, postId, commentId) => del(`/rooms/${roomId}/posts/${postId}/comments/${commentId}`),
   exportRoomChallenges: (roomId) => get(`/rooms/${roomId}/challenges/export`),
 
   // Submissions & Rubrics
