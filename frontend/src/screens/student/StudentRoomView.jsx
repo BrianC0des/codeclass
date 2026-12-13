@@ -27,7 +27,7 @@ export function StudentRoomView({ roomId, tab = 'stream', go }) {
           <button key={key} className={currentTab === key ? 'active' : ''} aria-pressed={currentTab === key} onClick={() => go('student-room', { roomId, tab: key })}>{label} <span>{count}</span></button>
         ))}
       </div>
-      {currentTab === 'stream' && <Posts roomId={roomId} posts={posts} />}
+      {currentTab === 'stream' && <Posts roomId={roomId} posts={posts} author={room.professor_name} />}
       {currentTab === 'classwork' && <WorkList items={challenges} go={go} empty={<Empty title="No classwork yet">Coding challenges appear here when your professor posts them.</Empty>} />}
       {currentTab === 'people' && (
         <ul className="panel list" style={{ maxWidth: 620 }}>

@@ -245,7 +245,7 @@ function AppInner() {
   const screens = {
     'student-dashboard': () => <StudentDashboard {...props} />,
     'student-room': () => <StudentRoomView {...props} roomId={p.roomId} tab={p.tab} />,
-    editor: () => <ChallengeEditor {...props} challengeId={p.challengeId} onSettingsChange={updateSettings} />,
+    editor: () => <ChallengeEditor {...props} challengeId={p.challengeId} />,
     result: () => <ResultView {...props} submissionId={p.submissionId} />,
     todo: () => <StudentTodo {...props} />,
     'prof-dashboard': () => <ProfDashboard {...props} term={term} />,
@@ -349,7 +349,7 @@ function AppInner() {
 
 const AVATAR_COLORS = ['#4f46e5', '#4038c9', '#16805b', '#a66108', '#6d5bd0', '#2e6f8e', '#465166'];
 const SETTINGS_KEY = 'coderoom.settings';
-const DEFAULT_SETTINGS = { editorFontSize: 14, tabSize: 4, editorTheme: 'light' };
+const DEFAULT_SETTINGS = { editorFontSize: 14, tabSize: 4 };
 
 function loadSettings() {
   try {
@@ -433,11 +433,6 @@ function SettingsScreen({ user, role, avatarColor, onAvatarColor, onProfileSaved
               <label className="setting-row">Indent with
                 <select value={settings.tabSize} onChange={(e) => update('tabSize', Number(e.target.value))}>
                   {[2, 4, 8].map((n) => <option key={n} value={n}>{n} spaces</option>)}
-                </select>
-              </label>
-              <label className="setting-row">Colours
-                <select value={settings.editorTheme} onChange={(e) => update('editorTheme', e.target.value)}>
-                  <option value="light">Light</option><option value="dark">Dark</option>
                 </select>
               </label>
             </div>

@@ -1,14 +1,9 @@
-/* The coding workspace: statement | editor over output. Its own light and dark palette. */
+/* The coding workspace: statement | editor over output. */
 .ws {
   --w-bg: #ffffff; --w-chrome: #f6f7f9; --w-line: #dfe2e9; --w-ink: #18202f; --w-muted: #687183;
   --w-hover: #eeedff; --w-sunken: #f0f2f6; --w-accent: #4f46e5; --w-on-accent: #fff;
   --w-pass: #16805b; --w-fail: #c43d4f; --w-input: #4f46e5;
   display: flex; flex-direction: column; height: 100dvh; background: var(--w-bg); color: var(--w-ink); overflow: hidden;
-}
-.ws[data-theme=dark] {
-  --w-bg: #101421; --w-chrome: #171d2c; --w-line: #2b3449; --w-ink: #e7eaf1; --w-muted: #9fa9bc;
-  --w-hover: #252d43; --w-sunken: #171d2c; --w-accent: #736bf0; --w-on-accent: #fff;
-  --w-pass: #74d3ae; --w-fail: #ff9aa7; --w-input: #a8a3ff; color-scheme: dark;
 }
 .ws-bar { display: flex; align-items: center; gap: 14px; padding: 7px 14px; border-bottom: 1px solid var(--w-line); background: var(--w-chrome); min-height: 58px; }
 .ws-bar h1 { font-size: 16px; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -79,7 +74,6 @@
 .case-detail .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
 .case-detail .pair > div { margin-bottom: 12px; min-width: 0; }
 pre.io mark { background: #f6c9c4; color: inherit; border-radius: 2px; }
-.ws[data-theme=dark] pre.io mark { background: #6d2b26; }
 .compile { padding: 14px 18px; overflow-y: auto; flex: 1; min-height: 0; }
 .compile pre { color: var(--w-fail); }
 .ws-locked { margin: auto; text-align: center; padding: 24px; max-width: 480px; }

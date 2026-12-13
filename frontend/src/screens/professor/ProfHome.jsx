@@ -24,21 +24,19 @@ function ProfHome({ go, term, archivedView = false }) {
       </PageHead>
       <Alert>{problem || error}</Alert>
       {!archivedView && dash?.pending_reviews?.length > 0 && (
-        <section className="dashboard-section priority-section">
+        <section className="dashboard-section review-queue-section">
           <div className="section-title">
             <div><h2>Waiting for review</h2><p>Graded test runs that still need your rubric score or feedback.</p></div>
             <button className="text-link" onClick={() => go('submissions')}>Open all submissions</button>
           </div>
-          <div className="panel">
-            <ul className="list">
-              {dash.pending_reviews.slice(0, 5).map((s) => (
-                <li key={s.submission_id}><div className="list-row">
-                  <div className="grow"><button type="button" className="title" onClick={() => go('review', { submissionId: s.submission_id })}>{s.student_name}</button><small>{s.challenge_title} · Submitted {fmtDate(s.submitted_at)}</small></div>
-                  <button className="btn btn-secondary sm" onClick={() => go('review', { submissionId: s.submission_id })}>Review</button>
-                </div></li>
-              ))}
-            </ul>
-          </div>
+          <ul className="list review-queue">
+            {dash.pending_reviews.slice(0, 5).map((s) => (
+              <li key={s.submission_id}><div className="list-row">
+                <div className="grow"><button type="button" className="title" onClick={() => go('review', { submissionId: s.submission_id })}>{s.student_name}</button><small>{s.challenge_title} · Submitted {fmtDate(s.submitted_at)}</small></div>
+                <button className="btn btn-secondary sm" onClick={() => go('review', { submissionId: s.submission_id })}>Review</button>
+              </div></li>
+            ))}
+          </ul>
         </section>
       )}
       {loading ? <Loading /> : !error && (

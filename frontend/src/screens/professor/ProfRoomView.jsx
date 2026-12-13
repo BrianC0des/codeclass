@@ -56,7 +56,7 @@ export function ProfRoomView({ roomId, tab = 'stream', go }) {
       </div>
       {notice && <Alert kind={notice[0]}>{notice[1]}</Alert>}
 
-      {currentTab === 'stream' && <Posts roomId={room.room_id} posts={posts} canPost onChanged={reload} />}
+      {currentTab === 'stream' && <Posts roomId={room.room_id} posts={posts} canPost author={room.professor_name} onChanged={reload} />}
       {currentTab === 'classwork' && (
         <div className="panel">
           {challenges.length === 0 ? <Empty title="No challenges yet">Post one and students see it right away, or at the opening time you set.</Empty> : (

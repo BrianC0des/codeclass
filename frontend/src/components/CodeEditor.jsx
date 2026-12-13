@@ -24,13 +24,8 @@ const LANGUAGE_EXTENSION = {
 
 const TELEMETRY_FLUSH_MS = 4000;
 
-const palette = (dark) => (dark
-  ? { bg: '#16181d', fg: '#e4e6eb', gutter: '#6d7380', line: '#1e2127', sel: '#34507c', kw: '#c3a6ff', fn: '#8ab8ff', type: '#7fd1c8', num: '#f0b27a', str: '#a5d6a0', com: '#858b98' }
-  : { bg: '#ffffff', fg: '#1b1d22', gutter: '#8c919c', line: '#f5f6f7', sel: '#cfe0fa', kw: '#7a2ea0', fn: '#1f56b5', type: '#0f6e7a', num: '#9a4b00', str: '#1f7a3f', com: '#697080' });
-
-const appearance = (theme) => {
-  const dark = theme === 'dark';
-  const c = palette(dark);
+const appearance = () => {
+  const c = { bg: '#ffffff', fg: '#1b1d22', gutter: '#8c919c', line: '#f5f6f7', sel: '#cfe0fa', kw: '#7a2ea0', fn: '#1f56b5', type: '#0f6e7a', num: '#9a4b00', str: '#1f7a3f', com: '#697080' };
   return [
     EditorView.theme({
       '&': { color: c.fg, backgroundColor: c.bg, height: '100%' },
@@ -41,7 +36,7 @@ const appearance = (theme) => {
       '&.cm-focused': { outline: 'none' },
       '.cm-cursor': { borderLeftColor: c.fg },
       '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: c.sel },
-    }, { dark }),
+    }, { dark: false }),
     syntaxHighlighting(HighlightStyle.define([
       { tag: [tags.keyword, tags.operatorKeyword, tags.modifier, tags.controlKeyword], color: c.kw },
       { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: c.fn },
@@ -71,14 +66,12 @@ const CodeEditor = forwardRef(function CodeEditor({
   readOnly = false,
   fontSize = 14,
   tabSize = 4,
-  theme = 'light',
   label = `${language} code`,
 }, ref) {
   const hostRef = useRef(null);
   const viewRef = useRef(null);
   const languageCompartment = useRef(new Compartment());
   const preferencesCompartment = useRef(new Compartment());
-  const themeCompartment = useRef(new Compartment());
 
   const draftTimer = useRef(null);
   const counts = useRef({});
@@ -148,7 +141,7 @@ const CodeEditor = forwardRef(function CodeEditor({
           indentUnit.of(' '.repeat([2, 4, 8].includes(Number(tabSize)) ? Number(tabSize) : 4)),
           EditorView.theme({ '&': { fontSize: `${[12, 14, 16, 18, 20].includes(Number(fontSize)) ? Number(fontSize) : 14}px` } }),
         ]),
-        themeCompartment.current.of(appearance(theme)),
+        appearance(),
         keymap.of([indentWithTab]), // Esc then Tab still moves focus out
         EditorState.readOnly.of(readOnly),
         EditorView.contentAttributes.of({ 'aria-label': label }),
@@ -195,10 +188,6 @@ const CodeEditor = forwardRef(function CodeEditor({
       effects: languageCompartment.current.reconfigure(LANGUAGE_EXTENSION[language]?.() ?? []),
     });
   }, [language]);
-
-  useEffect(() => {
-    viewRef.current?.dispatch({ effects: themeCompartment.current.reconfigure(appearance(theme)) });
-  }, [theme]);
 
   useImperativeHandle(ref, () => ({
     goToLine(n) {

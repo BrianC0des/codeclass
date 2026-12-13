@@ -46,8 +46,6 @@ import {
   Activity,
   ArrowLeft,
   Square,
-  Sun,
-  Moon,
   Pencil,
   Trash2,
 } from 'lucide-react';
@@ -142,8 +140,6 @@ const LUCIDE_ICONS = {
   activity: Activity,
   back: ArrowLeft,
   stop: Square,
-  sun: Sun,
-  moon: Moon,
   edit: Pencil,
   trash: Trash2,
 };
@@ -540,7 +536,7 @@ export function RowMenu({ items = [], icon = 'dots', className = '' }) {
         aria-expanded={open}
         title="More actions"
       >
-        <Icon name={icon} size={18} />
+        <Icon name={icon} size={20} />
       </button>
       
         {open && (
