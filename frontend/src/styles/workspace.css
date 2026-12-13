@@ -44,7 +44,10 @@
 .ws .io-label { color: var(--w-muted); }
 .ws .rubric > li { border-color: var(--w-line); }
 .ws .rubric p, .ws .rubric-head .pts, .ws .muted { color: var(--w-muted); }
-.ws .levels > * { background: none; border-color: var(--w-line); }
+.ws .levels-head { color: var(--w-muted); }
+.ws .level-row { background: none; color: var(--w-ink); }
+.ws button.level-row:hover { background: var(--w-sunken); }
+.ws button.level-row[aria-pressed=true], .ws .level-row.picked { background: var(--w-hover); color: var(--w-ink); }
 .ws textarea { background: var(--w-bg); border-color: var(--w-line); font: 13.5px/1.5 var(--mono); }
 .ws-editor { position: relative; min-height: 0; overflow: hidden; }
 .editor, .editor .cm-editor { height: 100%; }

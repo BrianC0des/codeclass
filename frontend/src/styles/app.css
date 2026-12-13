@@ -285,13 +285,15 @@ pre.io:empty::before { content: '(empty)'; color: var(--muted); }
 .rubric-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
 .rubric-head .pts { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .rubric p { color: var(--muted); font-size: 14px; margin-top: 2px; }
-.levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 7px; margin-top: 10px; }
-.levels:has(> :nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.levels:has(> :nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.levels > * { min-width: 0; min-height: 38px; width: 100%; border: 1px solid var(--line-strong); background: var(--surface); border-radius: var(--r); padding: 7px 10px; font-size: 14px; display: flex; align-items: center; gap: 7px; text-align: left; line-height: 1.25; }
-.levels b { min-width: 2ch; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
-.levels button:hover { background: var(--sunken); }
-.levels button[aria-pressed=true], .levels .picked { background: var(--brand); border-color: var(--brand); color: #fff; }
+.levels { display: grid; gap: 0; margin-top: 12px; }
+.levels-head, .level-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 16px; align-items: start; }
+.levels-head { padding: 0 4px 4px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.levels-head span:last-child { text-align: right; }
+.level-row { min-width: 0; width: 100%; border: 0; border-radius: 4px; padding: 7px 4px; background: transparent; color: inherit; font-size: 14px; line-height: 1.35; text-align: left; }
+.level-row > span { min-width: 0; overflow-wrap: anywhere; }
+.level-row b { min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; }
+button.level-row:hover { background: var(--sunken); }
+button.level-row[aria-pressed=true], .level-row.picked { background: var(--brand-soft); color: var(--brand-dark); }
 .score-input { width: 66px !important; min-height: 32px !important; text-align: right; }
 .score-total { display: flex; align-items: baseline; gap: 6px; font-variant-numeric: tabular-nums; }
 .score-total strong { font-size: 32px; line-height: 1; }

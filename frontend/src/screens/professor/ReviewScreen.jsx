@@ -4,6 +4,7 @@ import { Alert, Badge, Field, Loading, PageHead, StatusBadge, fmtDate, leaveGuar
 import { list } from '../../components/Classes.jsx';
 import CodeEditor from '../../components/CodeEditor.jsx';
 import { ResultBlocks, verdictOf } from '../../components/Cases.jsx';
+import { RubricLevels } from '../../components/Rubric.jsx';
 
 const EVENTS = [
   ['paste_attempt', 'paste attempt'], ['copy_attempt', 'copy attempt'], ['cut_attempt', 'cut attempt'],
@@ -149,13 +150,7 @@ function Review({ data, go, reload, fontSize }) {
                   </div>
                   {c.description && <p>{c.description}</p>}
                   {c.is_auto && <p>Filled in from the tests: {passed} of {results.length} passed.</p>}
-                  {c.levels.length > 0 && (
-                    <div className="levels">
-                      {c.levels.map((l) => (
-                        <button key={l.label} type="button" aria-pressed={scores[c.id] === l.points} onClick={() => set(c, l.points)}><b>{l.points}</b>{l.label}</button>
-                      ))}
-                    </div>
-                  )}
+                  <RubricLevels levels={c.levels} selected={scores[c.id]} onSelect={(points) => set(c, points)} />
                 </li>
               ))}
             </ul>
