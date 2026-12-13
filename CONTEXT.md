@@ -443,4 +443,5 @@ Full results: `docs/FINAL_VERIFICATION.md`.
 - The professor "At a glance" summary is hidden when every metric is empty or zero, so a new class does not show a generic dashboard card with no useful information.
 - The user then requested a Google Classroom-style interface. The shell now uses a white navigation drawer and app bar, classes use indigo course tiles with white action areas, classroom pages use a plain indigo course banner, and the existing Stream/Classwork/People/Grades navigation remains visible. CodeRoom names, capabilities and offline-safe assets are retained; no Google logos or external resources are used.
 - Corrected class-card action contrast by limiting white metadata text to the indigo header, and added responsive wrapping/grid rules so class codes, primary actions and menus do not clip on narrow screens.
+- Balanced rubric level choices with equal-width grids: four options render as two-by-two, three options share one row, and scores align consistently with their labels.
 - `cd frontend && npm run build` passes. The public landing/auth surface was visually checked in Make; the login API was also verified against the isolated Make database.

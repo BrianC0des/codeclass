@@ -285,9 +285,11 @@ pre.io:empty::before { content: '(empty)'; color: var(--muted); }
 .rubric-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
 .rubric-head .pts { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .rubric p { color: var(--muted); font-size: 14px; margin-top: 2px; }
-.levels { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
-.levels > * { border: 1px solid var(--line-strong); background: var(--surface); border-radius: var(--r); padding: 6px 10px; font-size: 14px; display: inline-flex; gap: 7px; }
-.levels b { font-variant-numeric: tabular-nums; }
+.levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 7px; margin-top: 10px; }
+.levels:has(> :nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.levels:has(> :nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.levels > * { min-width: 0; min-height: 38px; width: 100%; border: 1px solid var(--line-strong); background: var(--surface); border-radius: var(--r); padding: 7px 10px; font-size: 14px; display: flex; align-items: center; gap: 7px; text-align: left; line-height: 1.25; }
+.levels b { min-width: 2ch; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
 .levels button:hover { background: var(--sunken); }
 .levels button[aria-pressed=true], .levels .picked { background: var(--brand); border-color: var(--brand); color: #fff; }
 .score-input { width: 66px !important; min-height: 32px !important; text-align: right; }
