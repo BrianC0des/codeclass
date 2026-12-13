@@ -1,0 +1,13 @@
+services:
+  db:
+    image: mysql:8.4
+    container_name: coderoom-figma-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: coderoom
+    network_mode: host
+    volumes:
+      - coderoom_figma_mysql_data:/var/lib/mysql
+
+volumes:
+  coderoom_figma_mysql_data:

@@ -1,5 +1,46 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd frontend
-exec npm ci
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT_DIR"
+
+if [[ ! -f .env ]]; then
+  db_password="$(openssl rand -hex 24)"
+  sed \
+    -e "s/^MYSQL_ROOT_PASSWORD=.*/MYSQL_ROOT_PASSWORD=${db_password}/" \
+    -e "s/^OFFLINE_MODE=.*/OFFLINE_MODE=true/" \
+    .env.example > .env
+  chmod 600 .env
+fi
+
+(
+  cd frontend
+  npm ci
+)
+
+docker compose --env-file .env -f .figma/make/compose.yml up -d db
+docker build --network host --quiet -t coderoom-figma-php -f .figma/make/php.Dockerfile .
+
+db_password="$(sed -n 's/^MYSQL_ROOT_PASSWORD=//p' .env | head -n 1)"
+for _ in $(seq 1 90); do
+  if docker exec coderoom-figma-mysql mysqladmin ping -uroot "-p${db_password}" --silent >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+
+if ! docker exec coderoom-figma-mysql mysqladmin ping -uroot "-p${db_password}" --silent >/dev/null 2>&1; then
+  echo "MySQL did not become ready." >&2
+  exit 1
+fi
+
+if ! docker exec coderoom-figma-mysql mysql -uroot "-p${db_password}" -Nse \
+  "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='coderoom' AND table_name='users'" \
+  | grep -qx '1'; then
+  docker exec -i coderoom-figma-mysql mysql -uroot "-p${db_password}" < db/schema.sql
+fi
+
+docker run --rm --network host -v "$ROOT_DIR:/app" -w /app coderoom-figma-php \
+  php scripts/migrate_phase10_institutions_posts.php
+docker run --rm --network host -v "$ROOT_DIR:/app" -w /app coderoom-figma-php \
+  php scripts/seed_demo_accounts.php

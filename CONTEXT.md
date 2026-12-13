@@ -422,9 +422,10 @@ Full results: `docs/FINAL_VERIFICATION.md`.
 
 ## 24. Figma Make import setup
 
-- Added `.figma/make/install`, `.figma/make/dev`, and `.figma/make/dev.json`.
-- `figma make verify-bootstrap` passes and the supervised preview renders the React/Vite landing page with HMR.
-- The Make sandbox does not provide PHP, so this preview is frontend-only; API, MySQL, session, and grader behavior still require the documented PHP/Docker environment.
+- Added `.figma/make/install`, `.figma/make/dev`, `.figma/make/dev.json`, and Make-only Docker configuration.
+- `figma make verify-bootstrap` passes. The supervised preview runs React/Vite with HMR plus PHP 8.3 and an isolated MySQL 8.4 database, so registration, sessions and role screens work in Make.
+- The Make database is separate from the user's local/lab database. Its private password and generated demo-account credentials are git-ignored; a user can also create a student account through the offline OTP flow.
+- PHP/MySQL run through host-networked Docker containers because bridge networking is disabled in the Make sandbox.
 - Figma deployment and deploy-preview are intentionally not configured because the static hosting adapter cannot run the required PHP backend. `figma make verify-deploy-preview --skip` completed successfully.
 
 ## 25. Indigo product redesign
@@ -435,4 +436,4 @@ Full results: `docs/FINAL_VERIFICATION.md`.
 - Student home now prioritizes due, missing and recently graded work around enrolled classes. Professor home surfaces the real pending-review queue before managed classes.
 - Updated the full-window coding workspace to use the same indigo identity while preserving its light/dark IDE modes, resizable panes, terminal and test-case workflows.
 - Improved reusable dialog focus trapping/restoration and keyboard access to password visibility controls.
-- `cd frontend && npm run build` passes. The public landing/auth surface was visually checked in Make; authenticated student, professor, admin and coding screens were not runtime-checked because the Make sandbox has no PHP/MySQL backend.
+- `cd frontend && npm run build` passes. The public landing/auth surface was visually checked in Make; the login API was also verified against the isolated Make database.

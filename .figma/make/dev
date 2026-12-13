@@ -1,5 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT_DIR"
+
+docker rm -f coderoom-figma-php-server >/dev/null 2>&1 || true
+docker run -d --name coderoom-figma-php-server \
+  --network host \
+  -v "$ROOT_DIR:/app" \
+  -w /app \
+  coderoom-figma-php \
+  php -S 127.0.0.1:8000 -t public public/index.php >/dev/null
+
+for _ in $(seq 1 30); do
+  if curl -fsS http://127.0.0.1:8000/api/health >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+
+if ! curl -fsS http://127.0.0.1:8000/api/health >/dev/null 2>&1; then
+  echo "CodeRoom PHP API did not become ready." >&2
+  docker logs coderoom-figma-php-server >&2
+  exit 1
+fi
+
 cd frontend
 exec npm run dev -- --port "$PORT" --host 0.0.0.0
