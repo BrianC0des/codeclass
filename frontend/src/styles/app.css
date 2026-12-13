@@ -219,10 +219,11 @@ button.term-badge:hover { background: var(--sunken); color: var(--ink); }
 .class-card-header { min-height: 112px; padding: 18px 16px; background: var(--brand); color: #fff; }
 .class-card .title { display: inline; border: 0; background: none; padding: 0; color: #fff; font-size: 20px; font-weight: 500; text-align: start; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; }
 .class-card .title:hover { text-decoration-color: currentColor; }
-.class-card small { display: block; margin-top: 5px; color: rgb(255 255 255 / .86); font-size: 13px; overflow-wrap: anywhere; }
-.class-card-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 96px; padding: 16px; border-top: 1px solid #dadce0; }
+.class-card-header > small { display: block; margin-top: 5px; color: rgb(255 255 255 / .86); font-size: 13px; overflow-wrap: anywhere; }
+.class-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; min-height: 96px; padding: 16px; border-top: 1px solid #dadce0; }
 .class-card-actions > .muted { margin-inline-end: auto; }
-.class-card-actions .copy-code { margin-inline-end: auto; }
+.class-card-actions .copy-code { min-width: 0; max-width: 100%; margin-inline-end: auto; }
+.class-card-actions .copy-code small { color: var(--muted); }
 .class-grid-empty { grid-column: 1 / -1; }
 .list-row { display: flex; align-items: center; gap: 16px; min-height: 58px; padding: 13px 18px; border-bottom: 1px solid var(--line); }
 .list > li:last-child .list-row, .list > .list-row:last-child { border-bottom: 0; }
@@ -380,7 +381,13 @@ details.case > div { padding: 0 18px 16px; }
   .announcement-composer { grid-template-columns: minmax(0, 1fr); }
   .announcement-composer .form-actions { margin-top: 0; }
   .class-card { min-height: 200px; }
+  .class-card-actions .copy-code { flex: 1 1 auto; justify-content: space-between; }
+  .class-card-actions .join-code { min-width: 0; overflow-wrap: anywhere; }
   .classroom-banner { padding: 20px; }
+  .classroom-banner .page-head-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; }
+  .classroom-banner .copy-code { grid-column: 1 / -1; min-width: 0; width: 100%; justify-content: space-between; }
+  .classroom-banner .copy-code .join-code { min-width: 0; overflow-wrap: anywhere; }
+  .classroom-banner .page-head-actions > .btn-primary { width: 100%; }
   .builder-nav { flex-wrap: wrap; }
   .page-head { align-items: flex-start; margin-bottom: 20px; }
   .page-head-actions { width: 100%; }
