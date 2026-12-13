@@ -24,16 +24,16 @@ rounded: { control: "6px", panel: "8px", dialog: "12px" }
 
 ## Product character
 
-CodeRoom is a serious university coding environment used for hours at a time. It combines the organizational clarity of a classroom tool with the density and precision of a developer tool. The interface is quiet, direct and task-led. Identity comes from consistent indigo interaction states, typography and the dark navigation shell—not decorative code marks or oversized dashboard treatments.
+CodeRoom uses the familiar visual structure of Google Classroom while retaining CodeRoom branding and coding-specific workflows. The shell is white and neutral, classes are recognizable colored tiles, and classroom pages use a simple course banner with visible section navigation.
 
 ## Foundations
 
 ### Color
 
 - Indigo is the brand and interaction color. It marks primary actions, links, focus, active tabs and selected navigation.
-- The dark navy sidebar anchors the product identity. Content surfaces remain neutral and bright.
+- The navigation drawer and app bar are white with light gray structural borders. Indigo marks the active destination and primary actions.
 - Green, amber and red communicate only success, waiting/risk and failure. A word or icon always accompanies the color.
-- Page backgrounds use `#F6F7F9`; working surfaces use white. Borders, not heavy shadows, establish most structure.
+- Page backgrounds and working surfaces are white. `#DADCE0`-style neutral borders establish most structure; shadows appear only on hover or floating elements.
 
 ### Typography
 
@@ -52,7 +52,7 @@ CodeRoom is a serious university coding environment used for hours at a time. It
 
 ## Application shell
 
-- Desktop uses a 248px dark sidebar, a restrained top context bar and a content column up to 1280px.
+- Desktop uses a 248px white navigation drawer, a white app bar and a content column up to 1240px.
 - The sidebar contains only role-level navigation plus the user's active classes. Classroom-specific navigation lives inside the classroom.
 - Student navigation: Classes, To-do, Archived classes, Settings.
 - Professor navigation: Classes, Submissions, Archived classes, Settings.
@@ -70,14 +70,14 @@ Every classroom uses the same mental model:
 
 Professors also have **Live monitor**, because it is an active lab-management tool rather than course content.
 
-Classroom identity stays in the page header. Stream, Classwork, People, Grades and Live monitor remain visible as a simple underline tab row below it.
+Classroom identity uses a plain indigo course banner. Stream, Classwork, People, Grades and Live monitor remain visible as a simple underline tab row below it.
 
 ## Workflow priorities
 
 - Student home: due next, missing work, classes, recently graded work.
 - Professor home: submissions waiting for review, class activity summary, managed classes.
 - Administrator: actionable people and school management before aggregate counts.
-- Lists are preferred for work. Class destinations may use compact cards with a restrained indigo edge. Tables are used when users need to compare records.
+- Lists are preferred for work. Class destinations use course tiles with a colored header and a white action area. Tables are used when users need to compare records.
 
 ## Coding workspace
 

@@ -19,7 +19,9 @@ export function StudentRoomView({ roomId, tab = 'stream', go }) {
 
   return (
     <>
-      <PageHead title={room.name} subtitle={[room.subject_code, room.section, `Taught by ${room.professor_name}`].filter(Boolean).join(' · ')} />
+      <section className="classroom-banner">
+        <PageHead title={room.name} subtitle={[room.subject_code, room.section, `Taught by ${room.professor_name}`].filter(Boolean).join(' · ')} />
+      </section>
       <div className="tabs classroom-tabs">
         {tabs.map(([key, label, count]) => (
           <button key={key} className={currentTab === key ? 'active' : ''} aria-pressed={currentTab === key} onClick={() => go('student-room', { roomId, tab: key })}>{label} <span>{count}</span></button>

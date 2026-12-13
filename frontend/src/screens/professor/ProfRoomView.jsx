@@ -35,18 +35,20 @@ export function ProfRoomView({ roomId, tab = 'stream', go }) {
   const tabs = [['stream', 'Stream', posts.length], ['classwork', 'Classwork', challenges.length], ['people', 'People', students.length], ['grades', 'Grades'], ['monitor', 'Live monitor']];
   return (
     <>
-      <PageHead title={room.name} subtitle={[room.subject_code, room.section, room.semester, room.school_year, archived && 'Archived'].filter(Boolean).join(' · ')}>
-        {!archived && <CopyCode code={room.join_code} />}
-        <button className="btn btn-primary" onClick={() => go('create-challenge', { roomId })}>New challenge</button>
-        <RowMenu items={[
-          { label: 'Edit class', icon: 'edit', onClick: () => setDialog('edit') },
-          { label: 'Export grades (CSV)', icon: 'download', onClick: exportGrades },
-          { label: 'Export challenges', icon: 'download', onClick: exportChallenges },
-          { label: 'Import challenges', icon: 'upload', onClick: () => setDialog('import') },
-          { label: archived ? 'Restore class' : 'Archive class', icon: 'archive', onClick: () => attempt(async () => { if (await toggleArchive(askConfirm, room)) reload(); }) },
-          { label: 'Delete class', icon: 'trash', danger: true, onClick: () => attempt(async () => { if (await deleteClass(askConfirm, room)) go('prof-dashboard'); }) },
-        ]} />
-      </PageHead>
+      <section className="classroom-banner">
+        <PageHead title={room.name} subtitle={[room.subject_code, room.section, room.semester, room.school_year, archived && 'Archived'].filter(Boolean).join(' · ')}>
+          {!archived && <CopyCode code={room.join_code} />}
+          <button className="btn btn-primary" onClick={() => go('create-challenge', { roomId })}>New challenge</button>
+          <RowMenu items={[
+            { label: 'Edit class', icon: 'edit', onClick: () => setDialog('edit') },
+            { label: 'Export grades (CSV)', icon: 'download', onClick: exportGrades },
+            { label: 'Export challenges', icon: 'download', onClick: exportChallenges },
+            { label: 'Import challenges', icon: 'upload', onClick: () => setDialog('import') },
+            { label: archived ? 'Restore class' : 'Archive class', icon: 'archive', onClick: () => attempt(async () => { if (await toggleArchive(askConfirm, room)) reload(); }) },
+            { label: 'Delete class', icon: 'trash', danger: true, onClick: () => attempt(async () => { if (await deleteClass(askConfirm, room)) go('prof-dashboard'); }) },
+          ]} />
+        </PageHead>
+      </section>
       <div className="tabs classroom-tabs">
         {tabs.map(([key, label, count]) => (
           <button key={key} className={currentTab === key ? 'active' : ''} aria-pressed={currentTab === key} onClick={() => go('prof-room', { roomId, tab: key })}>{label} {count !== undefined && <span>{count}</span>}</button>
