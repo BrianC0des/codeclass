@@ -11,13 +11,36 @@ const ROOM_BANNER_THEMES = {
   violet: { label: 'Violet', background: '#51417F' },
   slate: { label: 'Slate', background: '#3F4B5B' },
 };
+// New classes get one of these; all are dark enough for the white card text.
+const NEW_ROOM_COLORS = ['#176b52', '#28558a', '#51417f', '#8a3b3b', '#8a4b1f', '#1f6673', '#7a3565', '#4d6228', '#3b4a9c', '#6b5420'];
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+const isRoomTheme = (theme) => Object.hasOwn(ROOM_BANNER_THEMES, theme) || HEX_COLOR.test(theme);
+const bannerColor = (theme) => ROOM_BANNER_THEMES[theme]?.background || (HEX_COLOR.test(theme) ? theme : undefined);
+
+// Darkens a picked color until white text on it reaches 4.5:1 contrast.
+function readableColor(hex) {
+  let rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const luminance = () => rgb.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  while (1.05 / (luminance() + 0.05) < 4.5) rgb = rgb.map((v) => Math.floor(v * 0.95));
+  return `#${rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+// Prefers a color no other class is using yet.
+function randomRoomColor(themes) {
+  const used = Object.values(themes).map((theme) => bannerColor(theme)?.toLowerCase());
+  const unused = NEW_ROOM_COLORS.filter((color) => !used.includes(color));
+  const pool = unused.length ? unused : NEW_ROOM_COLORS;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
 const ROOM_THEME_STORAGE_KEY = 'coderoom.roomBannerThemes.v1';
 
 function readRoomThemes() {
   try {
     const saved = JSON.parse(localStorage.getItem(ROOM_THEME_STORAGE_KEY) || '{}');
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
-    return Object.fromEntries(Object.entries(saved).filter(([roomId, theme]) => /^\d+$/.test(roomId) && Object.hasOwn(ROOM_BANNER_THEMES, theme)));
+    return Object.fromEntries(Object.entries(saved).filter(([roomId, theme]) => /^\d+$/.test(roomId) && isRoomTheme(theme)));
   } catch { return {}; }
 }
 
@@ -35,8 +58,8 @@ function ProfHome({ go, term, archivedView = false }) {
     else delete next[roomId];
     setCardThemes(next);
     try { localStorage.setItem(ROOM_THEME_STORAGE_KEY, JSON.stringify(next)); } catch { /* Keep the current session usable if storage is unavailable. */ }
-    setCustomizingRoom(null);
   };
+  const chooseTheme = (roomId, theme) => { setRoomTheme(roomId, theme); setCustomizingRoom(null); };
   const rooms = list(data, 'rooms').filter((r) => isArchived(r) === archivedView);
 
   const act = async (fn, room) => {
@@ -72,7 +95,7 @@ function ProfHome({ go, term, archivedView = false }) {
             rooms={rooms}
             onOpen={(r) => go('prof-room', { roomId: r.room_id })}
             describe={(r) => [r.subject_code, r.section?.label || r.section, `${r.student_count ?? 0} students`, `${r.challenge_count ?? 0} challenges`].filter(Boolean).join(' · ')}
-            headerStyleFor={(r) => ROOM_BANNER_THEMES[cardThemes[r.room_id]]?.background}
+            headerStyleFor={(r) => bannerColor(cardThemes[r.room_id])}
             renderSide={(r) => (
               <>
                 {!archivedView && <CopyCode code={r.join_code} />}
@@ -88,7 +111,7 @@ function ProfHome({ go, term, archivedView = false }) {
           />
         </section>
       )}
-      {creating && <RoomForm term={term} onClose={() => setCreating(false)} onSaved={(room) => { setCreating(false); go('prof-room', { roomId: room.room_id }); }} />}
+      {creating && <RoomForm term={term} onClose={() => setCreating(false)} onSaved={(room) => { setRoomTheme(room.room_id, randomRoomColor(cardThemes)); setCreating(false); go('prof-room', { roomId: room.room_id }); }} />}
       {customizingRoom && (
         <Modal title="Customize classroom card" subtitle="Choose a banner color for this classroom." onClose={() => setCustomizingRoom(null)}>
           <div className="room-theme-options" role="group" aria-label="Classroom banner color">
@@ -98,16 +121,27 @@ function ProfHome({ go, term, archivedView = false }) {
                 className="room-theme-option"
                 key={key}
                 aria-pressed={cardThemes[customizingRoom.room_id] === key}
-                onClick={() => setRoomTheme(customizingRoom.room_id, key)}
+                onClick={() => chooseTheme(customizingRoom.room_id, key)}
               >
                 <span className="room-theme-swatch" style={{ background: theme.background }} />
                 <span>{theme.label}</span>
                 {cardThemes[customizingRoom.room_id] === key && <span className="room-theme-selected">Selected</span>}
               </button>
             ))}
+            <label className="room-theme-option">
+              <input
+                type="color"
+                className="room-theme-swatch"
+                value={(bannerColor(cardThemes[customizingRoom.room_id]) || '#3b4a9c').toLowerCase()}
+                onChange={(e) => setRoomTheme(customizingRoom.room_id, readableColor(e.target.value))}
+              />
+              <span>Custom color</span>
+              {HEX_COLOR.test(cardThemes[customizingRoom.room_id]) && <span className="room-theme-selected">Selected</span>}
+            </label>
           </div>
+          <p className="muted">Very light colors are darkened so the class name stays readable.</p>
           <div className="form-actions">
-            <button type="button" className="btn btn-ghost" onClick={() => setRoomTheme(customizingRoom.room_id, '')}>Use default</button>
+            <button type="button" className="btn btn-ghost" onClick={() => chooseTheme(customizingRoom.room_id, '')}>Use default</button>
             <button type="button" className="btn btn-secondary" onClick={() => setCustomizingRoom(null)}>Close</button>
           </div>
         </Modal>
