@@ -280,8 +280,8 @@ label.room-theme-option { cursor: pointer; }
 .classroom-banner .page-description { color: rgb(255 255 255 / .86); }
 .classroom-banner .copy-code { border-color: rgb(255 255 255 / .55); background: rgb(255 255 255 / .08); color: #fff; }
 .classroom-banner .copy-code .muted { color: rgb(255 255 255 / .8); }
-.classroom-banner .btn-primary { background: #fff; color: var(--brand-dark); }
-.classroom-banner .btn-primary:hover:not(:disabled) { background: #f1f3f4; color: var(--brand-dark); }
+.classroom-banner .btn-primary { background: #fff; color: #4038c9; }
+.classroom-banner .btn-primary:hover:not(:disabled) { background: #f1f3f4; color: #4038c9; }
 .classroom-banner .more-btn { color: #fff; }
 .classroom-banner .more-btn:hover { background: rgb(255 255 255 / .16); color: #fff; }
 .classroom-banner .menu button { color: var(--ink); }
