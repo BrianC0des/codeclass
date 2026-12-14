@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../../api.js';
-import { Alert, CopyCode, Empty, Loading, Modal, PageHead, RowMenu, fmtDate, useConfirm, useLoad } from '../../components.jsx';
+import { Alert, CopyCode, Empty, IconButton, Loading, Modal, PageHead, RowMenu, fmtDate, useConfirm, useLoad } from '../../components.jsx';
 import { ClassList, isArchived, list } from '../../components/Classes.jsx';
 import { RoomForm } from './RoomForm.jsx';
 import { deleteClass, toggleArchive } from './roomActions.js';
@@ -82,7 +82,7 @@ function ProfHome({ go, term, archivedView = false }) {
             {dash.pending_reviews.slice(0, 5).map((s) => (
               <li key={s.submission_id}><div className="list-row">
                 <div className="grow"><button type="button" className="title" onClick={() => go('review', { submissionId: s.submission_id })}>{s.student_name}</button><small>{s.challenge_title} · Submitted {fmtDate(s.submitted_at)}</small></div>
-                <button className="btn btn-secondary sm" onClick={() => go('review', { submissionId: s.submission_id })}>Review</button>
+                <IconButton name="eye" label="Review submission" onClick={() => go('review', { submissionId: s.submission_id })} />
               </div></li>
             ))}
           </ul>

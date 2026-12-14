@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
 import {
-  Alert, Badge, Empty, Field, Figures, Icon, Loading, Modal, PageHead, RowMenu, fmtDate, fullName, useConfirm, useLoad,
+  Alert, Badge, Empty, Field, Figures, Icon, IconButton, Loading, Modal, PageHead, RowMenu, fmtDate, fullName, useConfirm, useLoad,
 } from '../components.jsx';
 import { exportToCsv, parseCsvFile, validateRosterRows } from '../utils/exportImport.js';
 
@@ -21,7 +21,7 @@ export function AdminOverview() {
       ['Classrooms', data.classrooms], ['Inactive accounts', data.inactive],
     ]} />
     <section className="panel">
-      <div className="section-head"><h2>Recent administrator activity</h2><button className="btn btn-secondary sm" onClick={reload}>Refresh</button></div>
+      <div className="section-head"><h2>Recent administrator activity</h2><IconButton name="refresh" label="Refresh activity" onClick={reload} /></div>
       {!data.logs?.length ? <div className="panel-body"><Empty title="No activity recorded yet" /></div> :
         <ul className="list">{data.logs.map((log) => <li key={log.log_id}><div className="list-row"><div className="grow"><strong>{String(log.action).replaceAll('_', ' ')}</strong><small>{log.actor || 'Administrator'} · {fmtDate(log.created_at)}</small></div><small className="muted">{log.target_user_id ? `User #${log.target_user_id}` : 'System'}</small></div></li>)}</ul>}
     </section>
@@ -138,7 +138,7 @@ export function ManageUsers() {
           <Field label="Search"><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Name, email or student number" /></Field>
           <Field label="Role"><select value={role} onChange={(e) => setRole(e.target.value)}><option value="">All roles</option><option value="admin">Admin</option><option value="professor">Professor</option><option value="student">Student</option></select></Field>
         </div>
-        <div className="row wrap"><span className="muted">{visible.length} of {users.length} accounts</span></div>
+        <div className="row wrap"><span className="muted">{visible.length} of {users.length} accounts</span><IconButton name="download" label="Export account list" onClick={() => exportToCsv('coderoom-users.csv', visible.map((u) => ({ user_id: u.user_id, first_name: u.first_name, last_name: u.last_name, email: u.email, role: u.role, status: u.status, student_number: u.student_number || '' })))} /></div>
         {picked.length > 0 && <div className="row wrap bulk-bar" role="group" aria-label="Selected accounts">
           <strong>{picked.length} selected</strong>
           <button type="button" className="btn btn-secondary sm" disabled={bulkBusy || !picked.some((u) => u.status === 'active')} onClick={() => bulkStatus('inactive')}>{bulkBusy ? 'Saving…' : 'Deactivate selected'}</button>
@@ -258,8 +258,8 @@ export function AcademicStructure() {
               <div className="grow"><strong>{t.school_year} · {t.semester}</strong></div>
               <div className="side">
                 {t.is_current ? <Badge tone="green">Current</Badge> : t.status === 'closed' && <Badge tone="neutral">Closed</Badge>}
-                {!t.is_current && t.status !== 'closed' && <button type="button" className="btn btn-secondary sm" disabled={busy} onClick={() => run(() => api.setCurrentTerm(t.term_id), 'Current term updated.')}>Make current</button>}
-                {t.status !== 'closed' && <button type="button" className="btn btn-ghost sm" disabled={busy} onClick={() => run(() => api.closeTerm(t.term_id), 'Term closed.')}>Close term</button>}
+                {!t.is_current && t.status !== 'closed' && <IconButton name="checkCircle" label={`Make ${t.school_year} ${t.semester} current`} disabled={busy} onClick={() => run(() => api.setCurrentTerm(t.term_id), 'Current term updated.')} />}
+                {t.status !== 'closed' && <IconButton name="lock" label={`Close ${t.school_year} ${t.semester}`} disabled={busy} onClick={() => run(() => api.closeTerm(t.term_id), 'Term closed.')} />}
               </div>
             </div></li>
           ))}</ul>
@@ -280,7 +280,7 @@ export function AcademicStructure() {
                   <div className="side">
                     {!p.is_active && <Badge tone="neutral">Inactive</Badge>}
                     {p.is_active && <AddButton label="Add section" expanded={adding === p.program_id} onClick={() => open(p.program_id)} />}
-                    <button type="button" className="btn btn-ghost sm" disabled={busy} onClick={() => run(() => api.updateProgram(p.program_id, { is_active: !p.is_active }), 'Program updated.')}>{p.is_active ? 'Deactivate' : 'Activate'}</button>
+                    <IconButton name={p.is_active ? 'lock' : 'unlock'} label={p.is_active ? 'Deactivate program' : 'Activate program'} disabled={busy} onClick={() => run(() => api.updateProgram(p.program_id, { is_active: !p.is_active }), 'Program updated.')} />
                   </div>
                 </div>
                 {adding === p.program_id && <SectionForm {...form} onSubmit={(section) => run(() => api.createSection({ ...section, program_id: Number(p.program_id) }), 'Section created.')} />}
@@ -290,7 +290,7 @@ export function AcademicStructure() {
                       <dt>{YEAR_LABELS[year] || `Year ${year}`}</dt>
                       <dd>{sections.filter((s) => Number(s.year_level) === year).map((s) => (
                         <span className="section-tag" key={s.section_id}>{s.name}
-                          <button type="button" disabled={busy} onClick={() => removeSection(s)} aria-label={`Delete section ${s.label}`} title="Delete section"><Icon name="x" size={14} /></button>
+                          <IconButton name="trash" label={`Delete section ${s.label}`} disabled={busy} onClick={() => removeSection(s)} />
                         </span>
                       ))}</dd>
                     </div>
