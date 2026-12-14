@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { Alert, Field, PasswordInput, Icon } from '../components.jsx';
 
@@ -10,20 +10,31 @@ export function SignIn({ onAuthed, flashMessage, onClose }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const submit = async (e) => {
-    e.preventDefault();
+  // Filled only on the server computer when DEMO_LOGIN is on; empty for everyone else.
+  const [demoAccounts, setDemoAccounts] = useState([]);
+  useEffect(() => { api.demoAccounts().then((res) => setDemoAccounts(res.accounts || [])).catch(() => {}); }, []);
+
+  const signIn = async (identifier, secret) => {
     setError('');
-    if (!email.trim()) return setError('Enter your school email or Student ID.');
-    if (!password) return setError('Password is required.');
     setBusy(true);
     try {
-      const res = await api.login(email.trim(), password);
+      const res = await api.login(identifier, secret);
       onAuthed(res.user || res);
     } catch (err) {
       setError(err.message);
     } finally {
       setBusy(false);
     }
+  };
+  const submit = (e) => {
+    e.preventDefault();
+    if (!email.trim()) return setError('Enter your school email or Student ID.');
+    if (!password) return setError('Password is required.');
+    return signIn(email.trim(), password);
+  };
+  const pickDemo = (e) => {
+    const account = demoAccounts.find((a) => a.email === e.target.value);
+    if (account) signIn(account.email, account.password);
   };
 
   return (
@@ -43,6 +54,14 @@ export function SignIn({ onAuthed, flashMessage, onClose }) {
             <div className="form-message success" style={{ marginBottom: 10 }}>{flashMessage}</div>
           )}
           <Alert>{error}</Alert>
+          {demoAccounts.length > 0 && (
+            <Field label="Demo account">
+              <select value="" onChange={pickDemo} disabled={busy}>
+                <option value="">Choose an account to sign in</option>
+                {demoAccounts.map((a) => <option key={a.email} value={a.email}>{a.label} ({a.email})</option>)}
+              </select>
+            </Field>
+          )}
           <Field label="School email or Student ID">
             <input
               type="text"

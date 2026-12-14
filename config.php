@@ -27,6 +27,8 @@ date_default_timezone_set($env['APP_TIMEZONE'] ?? 'Asia/Manila');
 
 return [
     'offline_mode' => filter_var($env['OFFLINE_MODE'] ?? 'false', FILTER_VALIDATE_BOOLEAN),
+    // Offers the demo accounts on the sign-in screen, on the server computer only. Keep off in real use.
+    'demo_login' => filter_var($env['DEMO_LOGIN'] ?? 'false', FILTER_VALIDATE_BOOLEAN),
     'db' => [
         'host' => $env['DB_HOST'] ?? '127.0.0.1',
         'port' => (int)($env['DB_PORT'] ?? 3306),

@@ -42,6 +42,8 @@ test.describe('admin account and academic-structure workflows', () => {
     await signIn(page, 'admin@wmsu.edu.ph');
     await page.goto('/#/users');
     const csv = `first_name,last_name,email,role\nCarla,Reyes,${email},professor`;
+    await page.getByRole('button', { name: 'Actions' }).first().click();
+    await page.getByRole('button', { name: 'Import accounts (CSV)' }).click();
     await page.setInputFiles('input[type="file"]', { name: 'accounts.csv', mimeType: 'text/csv', buffer: Buffer.from(csv, 'utf-8') });
     await page.getByRole('button', { name: 'Import accounts' }).click();
     await expect(page.getByText(/Import complete: 1 created, 0 already existed, 0 skipped\./)).toBeVisible();
@@ -58,6 +60,8 @@ test.describe('admin account and academic-structure workflows', () => {
     await page.goto('/#/users');
     const newEmail = unique('import-csv-mixed');
     const csv = `first_name,last_name,email,role\nAlready,There,${existing},professor\nBad,Row,,professor\nFresh,Face,${newEmail},professor`;
+    await page.getByRole('button', { name: 'Actions' }).first().click();
+    await page.getByRole('button', { name: 'Import accounts (CSV)' }).click();
     await page.setInputFiles('input[type="file"]', { name: 'mixed.csv', mimeType: 'text/csv', buffer: Buffer.from(csv, 'utf-8') });
     await page.getByRole('button', { name: 'Import accounts' }).click();
     await expect(page.getByText(/Import complete: 1 created, 1 already existed, 1 skipped\./)).toBeVisible();
@@ -86,13 +90,36 @@ test.describe('admin account and academic-structure workflows', () => {
     expect(secondPassword).not.toBe(firstPassword);
   });
 
+  test('admin deactivates and reactivates several accounts at once', async ({ page }) => {
+    const tag = `bulk${Date.now()}`;
+    await signIn(page, 'admin@wmsu.edu.ph');
+    for (const n of [1, 2]) {
+      const res = await call(page, 'POST', '/admin/users', { first_name: 'Bulk', last_name: `Person ${n}`, email: `${tag}.${n}@wmsu.edu.ph`, role: 'professor' });
+      expect(res.status).toBe(201);
+    }
+    await page.goto('/#/users');
+    await expect(page.getByRole('row', { name: /admin@wmsu/ }).getByRole('checkbox')).toHaveCount(0);
+    await page.getByLabel('Search').fill(tag);
+    const rows = page.locator('tbody tr');
+    await expect(rows).toHaveCount(2);
+    for (const [action, badge] of [['Deactivate', 'inactive'], ['Reactivate', 'active']]) {
+      await page.getByLabel('Select all students and professors shown').check();
+      await expect(page.getByText('2 selected')).toBeVisible();
+      await page.getByRole('button', { name: `${action} selected` }).click();
+      await page.getByRole('dialog').getByRole('button', { name: `${action} 2 accounts` }).click();
+      await expect(page.getByText(`2 accounts ${action.toLowerCase()}d.`)).toBeVisible();
+      await expect(rows.locator('.badge', { hasText: new RegExp(`^${badge}$`) })).toHaveCount(2);
+    }
+  });
+
   test('admin creates a program and toggles it active/inactive', async ({ page }) => {
     const code = `T${Date.now().toString().slice(-6)}`;
     await signIn(page, 'admin@wmsu.edu.ph');
     await page.goto('/#/academics');
+    await page.getByRole('button', { name: 'Add program' }).click();
     await page.getByLabel('Program code').fill(code);
     await page.getByLabel('Program name').fill('Temporary Test Program');
-    await page.getByRole('button', { name: 'Add program' }).click();
+    await page.getByRole('button', { name: 'Save program' }).click();
     await expect(page.getByText('Program created.')).toBeVisible();
     const row = page.locator('li', { hasText: code });
     await expect(row).toBeVisible();
@@ -105,16 +132,17 @@ test.describe('admin account and academic-structure workflows', () => {
     const name = `Z${Date.now().toString().slice(-4)}`;
     await signIn(page, 'admin@wmsu.edu.ph');
     await page.goto('/#/academics');
-    await page.getByRole('combobox').first().selectOption({ label: 'BSCS' });
+    const program = page.locator('.program').filter({ has: page.getByRole('heading', { name: 'BSCS', exact: true }) });
+    await program.getByRole('button', { name: 'Add section' }).click();
     await page.getByLabel('Section name').fill(name);
-    await page.getByRole('button', { name: 'Add section' }).click();
+    await page.getByRole('button', { name: 'Save section' }).click();
     await expect(page.getByText('Section created.')).toBeVisible();
-    const row = page.locator('li', { hasText: name });
+    const row = program.locator('.section-tag', { hasText: name });
     await expect(row).toBeVisible();
-    await row.getByRole('button', { name: 'Delete' }).click();
+    await row.getByRole('button', { name: 'Delete section' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Delete section' }).click();
     await expect(page.getByText('Section deleted.')).toBeVisible();
-    await expect(page.locator('li', { hasText: name })).toHaveCount(0);
+    await expect(row).toHaveCount(0);
   });
 
   test('admin creates and closes an academic term without disturbing the current one', async ({ page }) => {
@@ -122,19 +150,21 @@ test.describe('admin account and academic-structure workflows', () => {
     const schoolYear = `${startYear}-${startYear + 1}`;
     await signIn(page, 'admin@wmsu.edu.ph');
     await page.goto('/#/academics');
-    const currentBadgeBefore = await page.getByText(/^Current: /).innerText();
+    const currentTerm = page.locator('li').filter({ has: page.getByText('Current', { exact: true }) }).locator('strong');
+    const currentBefore = await currentTerm.innerText();
+    await page.getByRole('button', { name: 'Add term' }).click();
     await page.getByLabel('School year').fill(schoolYear);
     await page.getByLabel('Semester').selectOption('Summer');
     await page.getByLabel('Make this the current term').uncheck();
-    await page.getByRole('button', { name: 'Add term' }).click();
+    await page.getByRole('button', { name: 'Save term' }).click();
     await expect(page.getByText('Academic term created.')).toBeVisible();
     const row = page.locator('li', { hasText: schoolYear });
     await expect(row).toBeVisible();
     // The shared current term (used by every other spec) must be unaffected.
-    await expect(page.getByText(/^Current: /)).toHaveText(currentBadgeBefore);
+    await expect(currentTerm).toHaveText(currentBefore);
     await row.getByRole('button', { name: 'Close term' }).click();
     await expect(page.getByText('Term closed.')).toBeVisible();
-    await expect(row).toContainText('closed');
+    await expect(row).toContainText('Closed');
   });
 });
 

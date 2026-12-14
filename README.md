@@ -108,3 +108,57 @@ Also: `php tests/install_test.php` (fresh install and restarts) and `php tests/s
 ## License
 
 MIT
+
+
+---
+
+## CC104 Information Management — Individual Project Final Defense Rubric
+
+Use this rubric to assess CodeRoom's readiness for the individual project final defense. The criteria and weights below follow the instructor-provided rubric.
+
+### Evaluation Criteria and Weights
+
+| # | Criterion | Weight | Evidence to prepare |
+|---:|---|---:|---|
+| 1 | Conceptual Data Model (ERD) | 15% | Complete ERD showing entities, attributes, relationships, cardinalities, and business rules. |
+| 2 | Logical Design and Normalization | 15% | Relational schema, primary/foreign keys, relationship mapping, and explanation of normalization decisions. |
+| 3 | Physical Database Implementation | 15% | Executable SQL schema, appropriate data types and constraints, indexes/views where needed, and evidence that the database can be created and used. |
+| 4 | SQL Queries and Transactions | 15% | Correct and efficient SQL queries, joins, aggregations, and transaction handling, including commit/rollback where appropriate. |
+| 5 | Database Security and Access Control | 10% | Role-based access, authentication, password protection, restricted database privileges, and safe query handling. |
+| 6 | Application Functionality and Integration | 15% | Working application modules integrated with the database; demonstrate validated input, CRUD operations, and error handling. |
+| 7 | User Interface and Usability | 5% | Clear, consistent, responsive interface with usable navigation, forms, and readable reports. |
+| 8 | Documentation and Defense | 10% | Complete project documentation, business rules, ERD, relational schema, data dictionary, SQL script, and ability to explain and defend design decisions. |
+| | **Total** | **100%** | |
+
+### Performance Levels
+
+| Rating | Score | General meaning |
+|---|---:|---|
+| Excellent | 4 | Complete, correct, and well-implemented; meets the criterion fully. |
+| Good | 3 | Correct overall, with only minor issues that do not significantly affect the design or operation. |
+| Satisfactory | 2 | Partially meets the criterion; some important issues or omissions remain. |
+| Needs Improvement | 1 | Major weaknesses, missing elements, or incomplete implementation. |
+| Unsatisfactory | 0 | Missing, unusable, or does not meet the criterion. |
+
+### Score Calculation and Passing Requirement
+
+- **Weighted score:** add `rating × criterion weight` for all eight criteria. Use weights as decimal fractions (for example, 15% = 0.15).
+- **Maximum weighted score:** 4.00.
+- **Project rating percentage:** `(total weighted score ÷ 4.00) × 100`.
+- **Passing requirement:** 60%.
+
+### Final Defense Readiness Checklist
+
+- [ ] Final documentation is complete and matches the version of the project being demonstrated.
+- [ ] Conceptual ERD is included and its entities, attributes, relationships, and cardinalities can be explained.
+- [ ] Relational schema and normalization decisions can be explained.
+- [ ] SQL schema/script is available and the database can be created successfully.
+- [ ] Required queries and transaction behavior can be demonstrated.
+- [ ] Authentication, roles, permissions, and database access restrictions can be demonstrated.
+- [ ] Core application modules work and are integrated with the database.
+- [ ] Input validation and error handling can be demonstrated.
+- [ ] Interface and usability can be demonstrated at the intended screen sizes.
+- [ ] Complete source code is available.
+- [ ] Running system is ready for the live demonstration.
+
+> **Audit note:** This section records the evaluation criteria and preparation checklist. Checking an item here does not itself prove that CodeRoom satisfies it; verify each item against the actual implementation and defense evidence.

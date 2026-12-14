@@ -464,6 +464,9 @@ This section supersedes the older institution/tenant, subscription, combined-adm
 - Roster import/export is CSV-only by deliberate scope decision. XLSX is out of scope; do not add a parser or dependency.
 - Both import forms (professor roster, admin batch import) have a **Download CSV Template** button with one fictional sample row (2026-12-14). `public/dist` is rebuilt with it.
 - Class page actions sit with their content (2026-12-14): challenge import/export on the Challenges tab; student import, roster export and grade export on the Students tab. The class menu holds only Edit, Archive/Restore and Delete.
+- Demo account selector (2026-12-14): `DEMO_LOGIN=true` in `.env` shows it on the sign-in form, only for a browser on the server computer using a localhost address (`GET /api/demo-accounts` reads `.demo-credentials.json`). Off by default; turn it off after the defense, and do not expose the Vite dev server to the LAN while it is on, because its proxy makes remote clients look local.
+- Academic structure page (2026-12-14): terms first, then each program with its own sections grouped by year. Add forms open in place instead of being always visible.
+- People page (2026-12-14): checkboxes select students and professors to deactivate or reactivate together (admins are excluded). CSV import and export are in the menu beside Add account; import opens in a dialog.
 - Class cards: new classes get a random banner color, and Customize card has a custom color picker (light picks are darkened for contrast). Colors live in the browser `localStorage`, not the database (2026-12-14).
 
 ### Verification (2026-12-13)

@@ -10,12 +10,45 @@ function format_user_payload(array $user): array
     return format_user_session($user);
 }
 
+/**
+ * Demo accounts for the sign-in selector. These carry passwords, so they are returned only when DEMO_LOGIN
+ * is on and the browser runs on this computer and uses a localhost address. Everyone else gets an empty list.
+ */
+function demo_accounts(): array
+{
+    $cfg = require __DIR__ . '/../../config.php';
+    $host = strtolower((string)preg_replace('/:\d+$/', '', $_SERVER['HTTP_HOST'] ?? ''));
+    $file = __DIR__ . '/../../.demo-credentials.json';
+    if (empty($cfg['demo_login'])
+        || !in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)
+        || !in_array($host, ['localhost', '127.0.0.1', '[::1]'], true)
+        || !is_readable($file)) {
+        return [];
+    }
+    $accounts = [];
+    foreach ((array)json_decode((string)file_get_contents($file), true) as $key => $account) {
+        if (isset($account['email'], $account['password'])) {
+            $accounts[] = [
+                'label' => ucfirst((string)preg_replace('/(\d+)$/', ' $1', (string)$key)),
+                'email' => $account['email'],
+                'password' => $account['password'],
+            ];
+        }
+    }
+    return $accounts;
+}
+
 function handle_auth_routes(string $method, string $path): bool
 {
     // Student accounts are provisioned by professors through their classroom rosters.
     // Public self-registration is disabled for the local-only deployment.
     if ($method === 'POST' && $path === '/api/register') {
         json_error('Student accounts are created by your professor. Contact your professor to be added to the class roster.', 403);
+    }
+
+    if ($method === 'GET' && $path === '/api/demo-accounts') {
+        header('Cache-Control: no-store');
+        json_response(['accounts' => demo_accounts()]);
     }
 
     // Legacy compatibility: email verification is no longer part of offline registration.

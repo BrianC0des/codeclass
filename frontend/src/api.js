@@ -67,6 +67,7 @@ export const api = {
   login: (identifier, password) => post('/login', { identifier, password }),
   logout: () => post('/logout'),
   me: () => get('/me'),
+  demoAccounts: () => get('/demo-accounts'),
 
   // Dashboards (shape depends on the session role)
   dashboard: () => get('/dashboard'),
