@@ -462,6 +462,8 @@ This section supersedes the older institution/tenant, subscription, combined-adm
 - The React app now consumes the v13 academic/account/room shapes, supports forced temporary-password change, displays pending enrollment status, and displays automated/manual/final scores.
 - The API contract is `docs/api/openapi.yaml`.
 - Roster import/export is CSV-only by deliberate scope decision. XLSX is out of scope; do not add a parser or dependency.
+- Both import forms (professor roster, admin batch import) have a **Download CSV Template** button with one fictional sample row (2026-12-14). `public/dist` is rebuilt with it.
+- Class cards: new classes get a random banner color, and Customize card has a custom color picker (light picks are darkened for contrast). Colors live in the browser `localStorage`, not the database (2026-12-14).
 
 ### Verification (2026-12-13)
 - Schema tests: 80/80 passed.
