@@ -14,10 +14,6 @@ export function Landing({ onOpenAuth }) {
             </div>
           </div>
 
-          <nav className="landing-nav">
-            <a href="#features">Features</a>
-          </nav>
-
           <div className="landing-auth-actions">
             <button
               type="button"
@@ -63,7 +59,6 @@ export function Landing({ onOpenAuth }) {
               >
                 Enter Lab Portal <Icon name="arrow" size={18} />
               </button>
-              <p className="muted">Student accounts are provided by your professor.</p>
             </div>
           </div>
         </div>
@@ -162,7 +157,6 @@ export function Landing({ onOpenAuth }) {
           <p>© 2026 CodeRoom. Built for university programming classes and practical assessments.</p>
           <div className="footer-bottom-links">
             <button type="button" onClick={() => onOpenAuth('signin')}>Portal Login</button>
-            <span>Student accounts are provided by professors</span>
           </div>
         </div>
       </footer>
