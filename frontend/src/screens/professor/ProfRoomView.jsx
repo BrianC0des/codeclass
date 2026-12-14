@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api.js';
-import { Alert, Badge, CopyCode, Empty, Field, Figures, Icon, Loading, Modal, PageHead, Paginated, RowMenu, fmtDate, isPast, useConfirm, useLoad } from '../../components.jsx';
+import { Alert, Badge, CopyCode, Empty, Field, Figures, Icon, IconButton, Loading, Modal, PageHead, Paginated, RowMenu, fmtDate, isPast, useConfirm, useLoad } from '../../components.jsx';
 import { Posts } from '../../components/Posts.jsx';
 import { exportToCsv, exportToJson, parseCsvFile, validateRosterRows } from '../../utils/exportImport.js';
 import { RoomForm } from './RoomForm.jsx';
@@ -104,8 +104,8 @@ export function ProfRoomView({ roomId, tab = 'challenges', go }) {
       {currentTab === 'challenges' && (
         <div className="panel">
           <div className="section-head"><h2>Challenges</h2><div className="row wrap">
-            <button type="button" className="btn btn-secondary sm" onClick={() => setDialog('import')}><Icon name="upload" size={15} /> Import challenges</button>
-            <button type="button" className="btn btn-secondary sm" onClick={exportChallenges}><Icon name="download" size={15} /> Export challenges</button>
+            <IconButton name="upload" label="Import challenges" onClick={() => setDialog('import')} />
+            <IconButton name="download" label="Export challenges" onClick={exportChallenges} />
           </div></div>
           {challenges.length === 0 ? <Empty title="No challenges yet">Post one and students see it right away, or at the opening time you set.</Empty> : (
             <Paginated items={challenges}>{(page) => (
@@ -141,9 +141,9 @@ export function ProfRoomView({ roomId, tab = 'challenges', go }) {
           </section>
           <div className="panel">
           <div className="section-head"><h2>Students</h2><div className="row wrap">
-            <button type="button" className="btn btn-secondary sm" onClick={() => setDialog('roster-import')}><Icon name="upload" size={15} /> Import students</button>
-            <button type="button" className="btn btn-secondary sm" onClick={exportRoster}><Icon name="download" size={15} /> Export roster</button>
-            <button type="button" className="btn btn-secondary sm" onClick={exportGrades}><Icon name="download" size={15} /> Export grades</button>
+            <IconButton name="upload" label="Import students" onClick={() => setDialog('roster-import')} />
+            <IconButton name="download" label="Export roster" onClick={exportRoster} />
+            <IconButton name="download" label="Export grades" onClick={exportGrades} />
           </div></div>
           {students.length === 0 ? <Empty title="No students yet">Give them the class code {room.join_code}.</Empty> : (
             <Paginated items={students} pageSize={25}>{(page) => (
@@ -237,7 +237,7 @@ function Monitor({ room, challenges, go }) {
                   <td className="num">{s.status === 'submitted' ? <>{s.passed_count} / {s.total_count}<span className="meter"><i style={{ width: `${(s.passed_count / (s.total_count || 1)) * 100}%` }} /></span></> : '—'}</td>
                   <td className="num">{s.score ?? '—'}</td>
                   <td className={s.is_flagged ? 'late' : 'muted'}>{activity.join(', ') || 'None'}</td>
-                  <td>{s.status === 'submitted' && <button className="btn btn-secondary sm" onClick={() => go('review', { submissionId: s.submission_id })}>Review</button>}</td>
+                  <td>{s.status === 'submitted' && <IconButton name="eye" label="Review submission" onClick={() => go('review', { submissionId: s.submission_id })} />}</td>
                 </tr>
               );
             })}

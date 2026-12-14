@@ -155,6 +155,22 @@ export function Icon({ name, size = 18 }) {
   return <Comp size={size} strokeWidth={1.8} aria-hidden="true" />;
 }
 
+export function IconButton({ name, label, onClick, size = 17, className = '', disabled = false, type = 'button', ...props }) {
+  return (
+    <button
+      type={type}
+      className={`icon-btn ${className}`.trim()}
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      title={label}
+      {...props}
+    >
+      <Icon name={name} size={size} />
+    </button>
+  );
+}
+
 Icon.Eye = Eye;
 Icon.EyeOff = EyeOff;
 

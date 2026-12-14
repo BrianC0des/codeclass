@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../../api.js';
-import { Alert, Badge, Empty, Loading, PageHead, Paginated, StatusBadge, fmtDate, useLoad } from '../../components.jsx';
+import { Alert, Badge, Empty, IconButton, Loading, PageHead, Paginated, StatusBadge, fmtDate, useLoad } from '../../components.jsx';
 import { list } from '../../components/Classes.jsx';
 
 export function SubmissionsList({ go }) {
@@ -52,7 +52,7 @@ export function SubmissionsList({ go }) {
                       <td>{fmtDate(s.submitted_at)} {Number(s.is_late) === 1 && <Badge tone="red">Late</Badge>}</td>
                       <td className="num">{s.passed_count} / {s.total_count}</td>
                       <td className="num">{s.status === 'reviewed' ? <strong>{s.final_score}</strong> : <StatusBadge status={s.status} />}</td>
-                      <td><button className="btn btn-secondary sm" onClick={(e) => { e.stopPropagation(); go('review', { submissionId: s.submission_id }); }}>{s.status === 'reviewed' ? 'Open' : 'Review'}</button></td>
+                      <td><IconButton name="eye" label={s.status === 'reviewed' ? 'Open submission' : 'Review submission'} onClick={(e) => { e.stopPropagation(); go('review', { submissionId: s.submission_id }); }} /></td>
                     </tr>
                   ))}
                 </tbody>

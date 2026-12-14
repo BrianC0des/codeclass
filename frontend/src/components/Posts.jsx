@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api.js';
-import { Alert, Empty, fmtDate, useConfirm } from '../components.jsx';
+import { Alert, Empty, IconButton, fmtDate, useConfirm } from '../components.jsx';
 
 const initials = (name = '') => name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || 'P';
 
@@ -54,7 +54,7 @@ export function Posts({ roomId, posts, canPost = false, author = '', onChanged }
                   <strong>{post.author}</strong>
                   <small>{fmtDate(post.created_at)}</small>
                 </div>
-                {canPost && <button className="btn btn-ghost sm" onClick={() => remove(post)}>Delete</button>}
+                {canPost && <IconButton name="trash" label="Delete announcement" onClick={() => remove(post)} />}
               </div>
               <p>{post.body}</p>
             </div>

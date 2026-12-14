@@ -76,8 +76,10 @@ code, pre, .mono { font-family: var(--mono); }
 .btn.full { width: 100%; }
 .btn.sm { min-height: 30px; padding: 0 10px; font-size: 13px; }
 .btn-lg { min-height: 46px; padding: 0 20px; font-size: 16px; }
-.icon-btn, .more-btn { display: inline-grid; place-items: center; width: 38px; height: 38px; border: 0; border-radius: 50%; background: none; color: var(--muted); flex: none; }
-.icon-btn:hover, .more-btn:hover { background: var(--sunken); color: var(--ink); }
+.icon-btn, .more-btn { display: inline-grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; color: var(--muted); flex: none; transition: background-color .15s ease-out, color .15s ease-out; }
+.icon-btn:hover:not(:disabled), .more-btn:hover { background: var(--sunken); color: var(--ink); }
+.icon-btn:focus-visible, .more-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.icon-btn:disabled { opacity: .45; cursor: not-allowed; }
 .text-link, .btn-text-danger, .back-link, .filter-reset { border: 0; background: none; padding: 0; color: var(--link); font-weight: 500; font-size: 14px; display: inline-flex; align-items: center; gap: 5px; }
 .text-link:hover, .back-link:hover { text-decoration: underline; }
 .btn-text-danger { color: var(--danger); }
