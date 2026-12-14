@@ -89,11 +89,6 @@ export function ProfRoomView({ roomId, tab = 'challenges', go }) {
         <button className="btn btn-primary" onClick={() => go('create-challenge', { roomId })}>New challenge</button>
         <RowMenu items={[
           { label: 'Edit class', icon: 'edit', onClick: () => setDialog('edit') },
-          { label: 'Export grades (CSV)', icon: 'download', onClick: exportGrades },
-          { label: 'Export roster (CSV)', icon: 'download', onClick: exportRoster },
-          { label: 'Import student roster (CSV)', icon: 'upload', onClick: () => setDialog('roster-import') },
-          { label: 'Export challenges', icon: 'download', onClick: exportChallenges },
-          { label: 'Import challenges', icon: 'upload', onClick: () => setDialog('import') },
           { label: archived ? 'Restore class' : 'Archive class', icon: 'archive', onClick: () => attempt(async () => { if (await toggleArchive(askConfirm, room)) reload(); }) },
           { label: 'Delete class', icon: 'trash', danger: true, onClick: () => attempt(async () => { if (await deleteClass(askConfirm, room)) go('prof-dashboard'); }) },
         ]} />
@@ -108,6 +103,10 @@ export function ProfRoomView({ roomId, tab = 'challenges', go }) {
 
       {currentTab === 'challenges' && (
         <div className="panel">
+          <div className="section-head"><h2>Challenges</h2><div className="row wrap">
+            <button type="button" className="btn btn-secondary sm" onClick={() => setDialog('import')}><Icon name="upload" size={15} /> Import challenges</button>
+            <button type="button" className="btn btn-secondary sm" onClick={exportChallenges}><Icon name="download" size={15} /> Export challenges</button>
+          </div></div>
           {challenges.length === 0 ? <Empty title="No challenges yet">Post one and students see it right away, or at the opening time you set.</Empty> : (
             <Paginated items={challenges}>{(page) => (
               <ul className="list">
@@ -141,6 +140,11 @@ export function ProfRoomView({ roomId, tab = 'challenges', go }) {
             {pendingLoading ? <div className="panel-body"><Loading /></div> : pending.length === 0 ? <div className="panel-body"><Empty title="No pending requests">New requests to join this class will appear here.</Empty></div> : <ul className="list">{pending.map((request) => <li key={request.enrollment_id}><div className="list-row"><div className="grow"><strong>{request.last_name}, {request.first_name}</strong><small>{request.student_number || 'No student number'} · {request.email} · {request.section_label || 'No section'}</small></div><div className="side"><button className="btn btn-primary sm" onClick={() => decide(request.enrollment_id, 'approve')}>Approve</button><button className="btn btn-ghost sm" onClick={() => decide(request.enrollment_id, 'reject')}>Reject</button></div></div></li>)}</ul>}
           </section>
           <div className="panel">
+          <div className="section-head"><h2>Students</h2><div className="row wrap">
+            <button type="button" className="btn btn-secondary sm" onClick={() => setDialog('roster-import')}><Icon name="upload" size={15} /> Import students</button>
+            <button type="button" className="btn btn-secondary sm" onClick={exportRoster}><Icon name="download" size={15} /> Export roster</button>
+            <button type="button" className="btn btn-secondary sm" onClick={exportGrades}><Icon name="download" size={15} /> Export grades</button>
+          </div></div>
           {students.length === 0 ? <Empty title="No students yet">Give them the class code {room.join_code}.</Empty> : (
             <Paginated items={students} pageSize={25}>{(page) => (
               <div className="table-wrap"><table>

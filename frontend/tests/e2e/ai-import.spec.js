@@ -15,7 +15,6 @@ test('professor can prepare an AI prompt and paste validated challenge JSON', as
   const roomId = created.body.room.room_id;
 
   await page.goto(`/#/class/${roomId}`);
-  await page.getByRole('button', { name: 'Actions' }).click();
   await page.getByRole('button', { name: 'Import challenges' }).click();
   await expect(page.locator('.ai-import')).toBeVisible();
 

@@ -216,8 +216,8 @@ test('professor imports a CSV roster through the classroom UI and the student ge
   const email = unique('csv-ui-student');
 
   await prof.goto(`/#/class/${roomId}`);
-  await prof.getByRole('button', { name: 'Actions' }).first().click();
-  await prof.getByRole('button', { name: 'Import student roster (CSV)' }).click();
+  await prof.getByRole('button', { name: /^Students/ }).click();
+  await prof.getByRole('button', { name: 'Import students' }).click();
   const csv = `first_name,last_name,email,student_number\nMara,CSV,${email},${studentId}\n`;
   await prof.setInputFiles('input[type="file"]', {
     name: 'class-roster.csv', mimeType: 'text/csv', buffer: Buffer.from(csv, 'utf-8'),
