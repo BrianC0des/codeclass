@@ -55,6 +55,9 @@ export function ProfRoomView({ roomId, tab = 'challenges', go }) {
       reload();
     });
   };
+  const downloadRosterTemplate = () => exportToCsv('coderoom-student-roster-template.csv', [
+    { first_name: 'Juan', middle_name: 'Santos', last_name: 'Dela Cruz', email: 'juan.delacruz@example.com', student_number: '2024-00001', section_id: '' },
+  ], ['first_name', 'middle_name', 'last_name', 'email', 'student_number', 'section_id']);
   const importRoster = async (e) => {
     e.preventDefault();
     if (!rosterFile) return;
@@ -165,7 +168,7 @@ export function ProfRoomView({ roomId, tab = 'challenges', go }) {
 
       {dialog === 'edit' && <RoomForm room={room} onClose={() => setDialog('')} onSaved={() => { setDialog(''); setNotice(['success', 'Class saved.']); reload(); }} />}
       {dialog === 'import' && <ImportModal roomId={room.room_id} onClose={() => setDialog('')} onImported={(n) => { setDialog(''); setNotice(['success', `Imported ${n} challenge${n === 1 ? '' : 's'}.`]); reload(); }} />}
-      {dialog === 'roster-import' && <Modal title="Import student roster" onClose={() => setDialog('')}><form onSubmit={importRoster}><p className="muted">Required CSV columns: first_name, last_name, email, student_number. Optional: middle_name, section_id. New accounts in this import share one temporary password and must change it at first sign-in.</p><Field label="CSV file"><input type="file" accept=".csv,text/csv" onChange={(e) => setRosterFile(e.target.files?.[0] || null)} /></Field><div className="form-actions"><button type="button" className="btn btn-ghost" onClick={() => setDialog('')}>Cancel</button><button className="btn btn-primary" disabled={!rosterFile || importBusy}>{importBusy ? 'Importing…' : 'Import roster'}</button></div></form></Modal>}
+      {dialog === 'roster-import' && <Modal title="Import student roster" onClose={() => setDialog('')}><form onSubmit={importRoster}><p className="muted">Required CSV columns: first_name, last_name, email, student_number. Optional: middle_name, section_id. New accounts in this import share one temporary password and must change it at first sign-in.</p><Field label="CSV file"><input type="file" accept=".csv,text/csv" onChange={(e) => setRosterFile(e.target.files?.[0] || null)} /></Field><p className="muted">The template has one sample student. Replace that row with actual student information before importing.</p><button type="button" className="btn btn-secondary" onClick={downloadRosterTemplate}>Download CSV Template</button><div className="form-actions"><button type="button" className="btn btn-ghost" onClick={() => setDialog('')}>Cancel</button><button className="btn btn-primary" disabled={!rosterFile || importBusy}>{importBusy ? 'Importing…' : 'Import roster'}</button></div></form></Modal>}
       {importResults && <Modal title="Shared temporary password — save this now" onClose={() => setImportResults(null)} wide><p>All newly created accounts in this import use the same temporary password. Give it to the students securely. Each student must change it before entering CodeRoom.</p><p><code>{importResults[0]?.temporary_password}</code></p><div className="table-wrap"><table><thead><tr><th>Student</th><th>Email</th></tr></thead><tbody>{importResults.map((item) => <tr key={item.user_id}><td>{item.first_name} {item.last_name}</td><td>{item.email}</td></tr>)}</tbody></table></div><div className="form-actions"><button className="btn btn-secondary" onClick={() => exportToCsv(fileName(room, 'temporary-passwords.csv'), importResults)}>Export CSV</button><button className="btn btn-primary" onClick={() => setImportResults(null)}>I saved this</button></div></Modal>}
     </>
   );

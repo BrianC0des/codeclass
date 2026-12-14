@@ -62,6 +62,9 @@ export function ManageUsers() {
     try { await api.removeUser(u.user_id); reload(); }
     catch (err) { setNotice(['error', err.message]); }
   };
+  const downloadTemplate = () => exportToCsv('coderoom-account-import-template.csv', [
+    { first_name: 'Maria', middle_name: 'Santos', last_name: 'Reyes', email: 'maria.reyes@example.com', role: 'professor' },
+  ], ['first_name', 'middle_name', 'last_name', 'email', 'role']);
   const importUsers = async (e) => {
     e.preventDefault();
     if (!importFile) return;
@@ -116,6 +119,8 @@ export function ManageUsers() {
       <div className="panel-body"><form onSubmit={importUsers}>
         <p className="muted">CSV columns: first_name, last_name, email. Optional: middle_name and role (professor or admin). Student accounts are created by professors from their classroom rosters.</p>
         <Field label="CSV file"><input type="file" accept=".csv,text/csv" onChange={(e) => setImportFile(e.target.files?.[0] || null)} /></Field>
+        <p className="muted">The template has one sample row. Replace it with real account details before importing. The role column is optional; if you include it, use professor or admin.</p>
+        <button type="button" className="btn btn-secondary" onClick={downloadTemplate}>Download CSV Template</button>{' '}
         <button className="btn btn-secondary" disabled={!importFile || importing}>{importing ? 'Importing…' : 'Import accounts'}</button>
       </form></div>
     </section>
