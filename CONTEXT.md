@@ -463,6 +463,7 @@ This section supersedes the older institution/tenant, subscription, combined-adm
 - The API contract is `docs/api/openapi.yaml`.
 - Roster import/export is CSV-only by deliberate scope decision. XLSX is out of scope; do not add a parser or dependency.
 - Both import forms (professor roster, admin batch import) have a **Download CSV Template** button with one fictional sample row (2026-12-14). `public/dist` is rebuilt with it.
+- Class page actions sit with their content (2026-12-14): challenge import/export on the Challenges tab; student import, roster export and grade export on the Students tab. The class menu holds only Edit, Archive/Restore and Delete.
 - Class cards: new classes get a random banner color, and Customize card has a custom color picker (light picks are darkened for contrast). Colors live in the browser `localStorage`, not the database (2026-12-14).
 
 ### Verification (2026-12-13)
