@@ -408,7 +408,7 @@ This section replaces anything above that disagrees with it (older UI descriptio
 - **Grader outage:** submitting returns 503 and does not use up the attempt.
 - **Frontend:** hash URLs (`#/class/4/people`), styles in `styles/app.css` and `styles/workspace.css`, design rules in `DESIGN.md`.
 - **Admin import:** new accounts without a password get a random one, downloaded once as CSV. Re-importing keeps existing passwords.
-- **Offline switch:** fixes for `./coderoom start --switch` are on branch `offline-switch-fixes`, not yet merged and not yet tried on a real switch.
+- **Offline switch:** `./coderoom start --switch <iface>` worked on a real switch before the safety fixes; the fixes (refuse internet card, restore address and firewall on stop, switch-only firewall rules) were merged into `main` on 2026-12-16. Re-check once on the switch with one student PC.
 
 ## 23. Follow-up audit (2026-12-13, branch `staging`)
 
