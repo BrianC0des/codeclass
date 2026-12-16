@@ -154,7 +154,7 @@ test.describe('admin account and academic-structure workflows', () => {
     const currentBefore = await currentTerm.innerText();
     await page.getByRole('button', { name: 'Add term' }).click();
     await page.getByLabel('School year').fill(schoolYear);
-    await page.getByLabel('Semester').selectOption('Summer');
+    await page.getByRole('combobox', { name: 'Semester', exact: true }).selectOption('Summer');
     await page.getByLabel('Make this the current term').uncheck();
     await page.getByRole('button', { name: 'Save term' }).click();
     await expect(page.getByText('Academic term created.')).toBeVisible();
@@ -162,7 +162,7 @@ test.describe('admin account and academic-structure workflows', () => {
     await expect(row).toBeVisible();
     // The shared current term (used by every other spec) must be unaffected.
     await expect(currentTerm).toHaveText(currentBefore);
-    await row.getByRole('button', { name: 'Close term' }).click();
+    await row.getByRole('button', { name: `Close ${schoolYear} Summer` }).click();
     await expect(page.getByText('Term closed.')).toBeVisible();
     await expect(row).toContainText('Closed');
   });

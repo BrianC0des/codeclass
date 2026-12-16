@@ -124,7 +124,7 @@ test('a professor posts a challenge, a student solves it, the professor grades i
   // Review
   await prof.getByRole('button', { name: 'Submissions', exact: true }).click();
   await shot(prof, info, 'submissions');
-  await prof.getByRole('button', { name: 'Review', exact: true }).first().click();
+  await prof.getByRole('button', { name: 'Review submission', exact: true }).first().click();
   await expect(prof.getByRole('button', { name: 'Save grade' })).toBeDisabled();
   await prof.getByRole('button', { name: 'Show program output' }).click();
   await prof.getByRole('button', { name: /Works but roundabout/ }).click();
